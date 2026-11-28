@@ -60,9 +60,9 @@ Skip by default (large or historical): `.opencode/skills/**` (5 MB of generic Ne
 - **`custbody_curr_user_discount_limit` XML sources from the sales rep** (`STDBODYEMPLOYEE`), while UE overwrites it with the current user on CREATE.
 - **`custcol_precio_sin_margen` has no sourcing in XML**; it is written only by CS `backupBasePrice()` and UE carry-over. `custitem_alm_preciofinal_cargos` is not read by any script.
 - **`custentity_maxdiscount_margin_percent` is sourced** from `customrecord_sang_clasificacion_clientes.custrecord_sang_porcent_desc_cat` via `custentity_sang_clasi_cliente_ventas`.
-- **Legacy conflict**: `drt_ci_costo_venta_cs.js` `validateLine` overwrites `rate`/`price` on line commit. Its 4 deployments were deleted in production (user-confirmed, 2026-11), but `src/Objects/Terceros/customscript_drt_ci_costo_venta_cs.xml` still declares them with `isdeployed=T`. A full `project:deploy` would recreate them. Remove the `<scriptdeployments>` block or exclude the object before any full deploy.
+- **Legacy conflict**: `drt_ci_costo_venta_cs.js` `validateLine` overwrites `rate`/`price` on line commit. Its 4 deployments were deleted in production (user-confirmed, 2026-11) and the `<scriptdeployments>` block was removed from `src/Objects/Terceros/customscript_drt_ci_costo_venta_cs.xml`. Never re-add deployments for it.
 - `deploy.xml` uses `sistema_margenes/*`, so the `.md` release notes are uploaded to the File Cabinet too.
-- `.gitignore` whitelists only `*.js`, `*.md`, `*.json`, `*.html`, `*.xml`, `.gitignore`. Other file types are silently untracked.
+- `.gitignore` whitelists only `*.js`, `*.md`, `*.json`, `*.html`, `*.xml`, `.gitignore`. Other file types are silently untracked. `node_modules/` is excluded by the last rule; any new ignore must go after the `!` exceptions.
 
 ## 7. Known open issues (from code reading; confirm in sandbox before fixing)
 | ID | Issue | Location |
@@ -72,11 +72,10 @@ Skip by default (large or historical): `.opencode/skills/**` (5 MB of generic Ne
 | K3 | Lines with `custcol_margen_estandar = 0` and any discount or surcharge throw `MATH_DIV_BY_ZERO_PREVENTION`. | `CM_Margin_System_Core.js` |
 | K4 | `processLineRecalculation` ignores the cutting surcharge and does not set `amount`. | `CS_Margin_System.js` |
 | K5 | Surcharge tiers use `||` fallbacks, so a configured `0` becomes the default (0.20/0.15/0.10/0.05). | `CM_Surcharge_System_Core.js` |
-| K6 | Repo XML still declares 4 legacy deployments (`isdeployed=T`) that were deleted in production; a full deploy recreates them. | `src/Objects/Terceros/customscript_drt_ci_costo_venta_cs.xml` |
 
 ## 8. Commands
 - `suitecloud project:validate` — validate manifest, objects and dependencies.
-- `suitecloud project:deploy` — full deploy to `Almetal_PR` (explicit request only; check K6 first).
+- `suitecloud project:deploy` — full deploy to `Almetal_PR` (explicit request only).
 - `suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/<file>.js"` — single-file upload (explicit request only).
 - OpenCode commands: `.opencode/commands/validate-ns.md`, `.opencode/commands/sync-agents.md`.
 

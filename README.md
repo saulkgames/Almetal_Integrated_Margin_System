@@ -173,7 +173,7 @@ Imports: `N/error`, `N/log`. Exports `validateMarginRule(params)` and `isSubsidi
 No imports. Exports `calculateSurcharge(params)`. 0 governance.
 
 ### 4.5 `drt_ci_costo_venta_cs.js` — legacy Client Script 2.x (third party)
-Imports `N/runtime`, `N/search`, `N/ui/message`, `N/ui/dialog`. Entry points `validateLine`, `fieldChanged`, `postSourcing`. Uses `custcol_drt_rate_backup`, `custcol_drt_rate_block`, `custcol_pfpdescuento_`, `custcol_drt_descuento_maximo_art`, `custentity_drt_descuento_maxio`, `custentity_drt_modificacion_importe`. Contains 3 `debugger;` statements. Conflicted with the margin system (see `Margin_System_Diagnostic_Report.md`); its deployments were deleted in production.
+Imports `N/runtime`, `N/search`, `N/ui/message`, `N/ui/dialog`. Entry points `validateLine`, `fieldChanged`, `postSourcing`. Uses `custcol_drt_rate_backup`, `custcol_drt_rate_block`, `custcol_pfpdescuento_`, `custcol_drt_descuento_maximo_art`, `custentity_drt_descuento_maxio`, `custentity_drt_modificacion_importe`. Contains 3 `debugger;` statements. Conflicted with the margin system (see `Margin_System_Diagnostic_Report.md`); its deployments were deleted in production and removed from the XML.
 
 ---
 
@@ -184,7 +184,7 @@ Imports `N/runtime`, `N/search`, `N/ui/message`, `N/ui/dialog`. Entry points `va
 |---|---|---|---|
 | `customscriptue_margin_system_keeper` | usereventscript | `customdeploy_ue_margyn_system_keeper` (ESTIMATE), `_so`, `_inv`, `_cs` | `runasrole=ADMINISTRATOR`, `allroles=T` |
 | `customscriptcs_margin_system` | clientscript | `customdeploy_cs_margyn_system` (ESTIMATE), `_so`, `_inv`, `_cs` | Param `custscript_alm_price_lvl_subsidiaria` (INTEGER, COMPANY, default `6`) |
-| `customscript_drt_ci_costo_venta_cs` | clientscript (legacy) | `customdeploy_drt_ci_costo_venta_cs` (SO), `_in_cs` (INV), `_cs_cs` (CASHSALE), `_es_cs` (ESTIMATE) | Deployments deleted in production; still declared in repo XML with `isdeployed=T` (K6) |
+| `customscript_drt_ci_costo_venta_cs` | clientscript (legacy) | None (former `customdeploy_drt_ci_costo_venta_cs`, `_in_cs`, `_cs_cs`, `_es_cs` deleted) | Script record kept only so the `.js` file and SDF dependencies validate |
 
 ### 5.2 Custom records and lists
 | ID | Fields | Notes |
@@ -262,7 +262,6 @@ suitecloud project:deploy
 suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/CS_Margin_System.js"
 ```
 - Deploy target: `Almetal_PR` (production). Prefer a sandbox auth ID for tests.
-- Before any full deploy, remove the `<scriptdeployments>` block from `src/Objects/Terceros/customscript_drt_ci_costo_venta_cs.xml` (or exclude the object), or production will recreate the deleted legacy deployments.
 - `sistema_margenes/*` also uploads the `.md` notes to the File Cabinet.
 
 ---
@@ -277,7 +276,6 @@ suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/CS_Margin_System.
 | K3 | `custcol_margen_estandar = 0` with a discount or surcharge throws `MATH_DIV_BY_ZERO_PREVENTION`. | `CM_Margin_System_Core.js` |
 | K4 | `processLineRecalculation` ignores the surcharge and does not set `amount`. | `CS_Margin_System.js` |
 | K5 | Configured tier `0` falls back to the default factor. | `CM_Surcharge_System_Core.js` |
-| K6 | Repo XML still declares 4 legacy deployments that were deleted in production; a full deploy recreates them. | `customscript_drt_ci_costo_venta_cs.xml` |
 
 ### 8.2 History
 | Date | Change |
@@ -285,3 +283,4 @@ suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/CS_Margin_System.
 | — | Surcharge v1 and validations; edit-mode state rebuild; amount fix (surcharge charged once per line) |
 | 2026-11-24 | Intercompany support (`custentity_alm_check_intercompania`, price level param) — `planes/2026-11-24_soporte_intercompania_plan_v2.md` |
 | 2026-11-24 | Legacy partner deployments deactivated, later deleted, in production to fix Aceros de Guasave line-commit revert — `Margin_System_Diagnostic_Report.md` |
+| 2026-11-28 | Legacy deployment block removed from `customscript_drt_ci_costo_venta_cs.xml`; `node_modules/` added to `.gitignore` |

@@ -11,3 +11,6 @@
 !*.json
 !*.html
 !*.xml
+
+# 4. Ignore dependencies (must stay last: overrides the !*.js/!*.json/!*.md exceptions)
+node_modules/
