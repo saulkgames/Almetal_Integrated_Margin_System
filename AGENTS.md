@@ -8,6 +8,12 @@ Always-loaded context for AI agents. Keep it short. Full object catalog, math an
 - **Source of truth**: `.js` files and `src/Objects/**/*.xml` win over any `.md` (including this file). If they conflict, trust the code and fix the doc.
 - **Scope**: Do not modify `drt_ci_costo_venta_cs.js` or `src/Objects/Terceros/*` logic unless asked. Do not rename field IDs (typos are real IDs).
 - **Rigor**: Distinguish verified facts (read in code/XML) from inferences. No invented internal IDs, price levels or record IDs.
+- **Development slices**: Every change starts from a reference (functional requirement, bug, error or ticket). No code without one.
+  - A slice is the smallest deliverable that solves one verifiable part of the reference, has an explicit acceptance criterion and can be tested on its own.
+  - If the reference does not fit in one slice, decompose it into slices before writing any code and present the numbered slice plan to the user.
+  - Implement one slice at a time. Close each slice with **Verification** and check it against its acceptance criterion before starting the next one.
+  - Stay inside the active slice. Do not merge slices, and do not change the architecture or module responsibilities as part of a slice. If a slice needs an out-of-scope change, stop and report it.
+  - One commit per slice, created only after both user approvals, in this order: (1) the user approves the code, (2) the user tests the slice and approves the results. The commit message must cite the source reference (ticket, bug or requirement ID). If the reference was split into several slices, the message must also state the slice number and the total (e.g. `slice 2/4`). Never commit unapproved, untested or partial slices. Do not push or deploy after committing unless the user explicitly asks.
 - **Verification**: After a code change, re-read every caller of the changed function (see §3) and run `suitecloud project:validate` if the CLI is available.
 
 ## 2. Project snapshot
