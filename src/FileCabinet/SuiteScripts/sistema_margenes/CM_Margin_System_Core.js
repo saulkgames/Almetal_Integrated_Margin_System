@@ -35,7 +35,10 @@ define(['N/error', 'N/log'], (error, log) => {
         let errorMessage = '';
 
         const limiteClienteReducido = limiteCliente * (1 - descMargenServicio);
-        
+
+        const costo = (precioBase * (100 - margenEstandar)) / 100;
+        const margenAplicado = margenEstandar - (margenEstandar * descMargenSolicitado);
+
         if (descMargenSolicitado > limiteArticulo) {
 
             isValid = false;
@@ -53,9 +56,9 @@ define(['N/error', 'N/log'], (error, log) => {
                 title: 'Bloqueo en Sistema de Márgenes',
                 details: `Validación fallida. Razón: ${errorMessage} | Margen Calculado: ${margenAplicado.toFixed(4)} | Descuento Solicitado: ${descMargenSolicitado.toFixed(4)}`
             });
+            return { isValid, errorMessage, appliedMargin: 0, finalPrice: precioBase };
         }
-        const costo = (precioBase * (100 - margenEstandar)) / 100;
-        const margenAplicado = margenEstandar - (margenEstandar * descMargenSolicitado);
+
 
         if (margenAplicado <= 0) {
             throw error.create({
@@ -67,9 +70,9 @@ define(['N/error', 'N/log'], (error, log) => {
 
         let precioFinal = costo * (100 / (100 - margenAplicado));
         precioFinal = Math.round((precioFinal + Number.EPSILON) * 100) / 100;
-        
 
-        
+
+
 
         return {
             isValid,
@@ -79,5 +82,33 @@ define(['N/error', 'N/log'], (error, log) => {
         };
     };
 
-    return { validateMarginRule };
+    /**
+     * Determina si un cliente está marcado como subsidiaria / intercompañía.
+     * Acepta únicamente representaciones confiables de un checkbox marcado:
+     * boolean true, 'T', 'Y', 1 o '1'.
+     * @param {Object} customerData - Resultado de search.lookupFields sobre el cliente.
+     * @returns {boolean}
+     */
+    const isSubsidiaryCustomer = (customerData) => {
+        if (!customerData) return false;
+        const raw = customerData.custentity_alm_check_intercompania;
+        return raw === true || raw === 'T' || raw === 'Y' || raw === 1 || raw === '1';
+    };
+
+    /**
+     * Verifies a transaction line's amount equals rate × quantity within the
+     * 2-decimal rounding tolerance the margin system applies to `rate`.
+     * @param {Object} params
+     * @param {number} params.rate
+     * @param {number} params.amount
+     * @param {number} params.quantity
+     * @returns {boolean} true when the line is consistent.
+     */
+    const isLineAmountConsistent = ({ rate = 0, amount = 0, quantity = 0 } = {}) => {
+        const expected = rate * quantity;
+        const tolerance = Math.max(0.01, 0.01 * quantity);
+        return Math.abs(amount - expected) <= tolerance;
+    };
+
+    return { validateMarginRule, isSubsidiaryCustomer, isLineAmountConsistent };
 });
