@@ -95,5 +95,20 @@ define(['N/error', 'N/log'], (error, log) => {
         return raw === true || raw === 'T' || raw === 'Y' || raw === 1 || raw === '1';
     };
 
-    return { validateMarginRule, isSubsidiaryCustomer };
+    /**
+     * Verifies a transaction line's amount equals rate × quantity within the
+     * 2-decimal rounding tolerance the margin system applies to `rate`.
+     * @param {Object} params
+     * @param {number} params.rate
+     * @param {number} params.amount
+     * @param {number} params.quantity
+     * @returns {boolean} true when the line is consistent.
+     */
+    const isLineAmountConsistent = ({ rate = 0, amount = 0, quantity = 0 } = {}) => {
+        const expected = rate * quantity;
+        const tolerance = Math.max(0.01, 0.01 * quantity);
+        return Math.abs(amount - expected) <= tolerance;
+    };
+
+    return { validateMarginRule, isSubsidiaryCustomer, isLineAmountConsistent };
 });

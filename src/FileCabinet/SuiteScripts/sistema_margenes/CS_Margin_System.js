@@ -247,15 +247,26 @@ define(['N/ui/dialog', 'N/search', 'N/runtime', './CM_Margin_System_Core', './CM
             // Silenciar validación mientras se cargan datos maestros del cliente.
             if (globalState.isLoadingCustomer) return true;
 
+            const itemType = rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'itemtype' });
+            if (itemType === 'Group' || itemType === 'Kit' || itemType === 'EndGroup') return true;
+
+            // Consistency guard: applies to every priced line (subsidiary and 0% included).
+            const lineRate = parseFloat(rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'rate' })) || 0;
+            const lineAmount = parseFloat(rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'amount' })) || 0;
+            const lineQuantity = parseFloat(rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'quantity' })) || 0;
+            if (!core.isLineAmountConsistent({ rate: lineRate, amount: lineAmount, quantity: lineQuantity })) {
+                dialog.alert({
+                    title: 'Inconsistencia de Línea',
+                    message: `El subtotal (${lineAmount}) no corresponde a Tarifa (${lineRate}) × Cantidad (${lineQuantity}). Revisa la línea.`
+                });
+                return false;
+            }
+
             // Las subsidiarias usan su propio price level; no aplican jerarquía de descuentos.
             if (globalState.esSubsidiaria) return true;
 
-            const itemType = rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'itemtype' });
             const descSolicitado = parseFloat(rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'custcol_mergn_desc_solicitado' })) || 0;
-
-            if (itemType === 'Group' || itemType === 'Kit' || itemType === 'EndGroup' || descSolicitado === 0) {
-                return true;
-            }
+            if (descSolicitado === 0) return true;
 
             const params = {
                 precioBase: parseFloat(rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'rate' })) || 0,
