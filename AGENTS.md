@@ -17,9 +17,9 @@ Always-loaded context for AI agents. Keep it short. Full object catalog, math an
 - **Verification**: After a code change, re-read every caller of the changed function (see §3) and run `suitecloud project:validate` if the CLI is available.
 
 ## 2. Project snapshot
-- NetSuite SDF `ACCOUNTCUSTOMIZATION`. SDF root `src/` (`suitecloud.config.js`). Auth ID `Almetal_PR` (`project.json`, production).
+- NetSuite SDF `ACCOUNTCUSTOMIZATION`. SDF root `src/` (`suitecloud.config.js`). Auth ID `Almetal-PR-Saul` (`project.json`, production).
 - Purpose: margin-discount hierarchy + cutting surcharge + intercompany (subsidiary customer) pricing on `estimate`, `salesorder`, `invoice`, `cashsale`.
-- `src/deploy.xml` scope: `~/FileCabinet/SuiteScripts/sistema_margenes/*`, `~/FileCabinet/SuiteScripts/drt_ci_costo_venta_cs.js`, `~/Objects/*`.
+- `src/deploy.xml` scope: `~/FileCabinet/SuiteScripts/sistema_margenes/*`, `~/Objects/*`. Legacy `drt_ci_costo_venta_cs.js` stays in the repo but is out of deploy scope.
 - All active code lives in `src/FileCabinet/SuiteScripts/sistema_margenes/` (4 files, ~1,000 lines total).
 
 ## 3. Context routing (read only what the task needs)
@@ -66,7 +66,8 @@ Skip by default (large or historical): `.opencode/skills/**` (5 MB of generic Ne
 - **`custbody_curr_user_discount_limit` XML sources from the sales rep** (`STDBODYEMPLOYEE`), while UE overwrites it with the current user on CREATE.
 - **`custcol_precio_sin_margen` has no sourcing in XML**; it is written only by CS `backupBasePrice()` and UE carry-over. `custitem_alm_preciofinal_cargos` is not read by any script.
 - **`custentity_maxdiscount_margin_percent` is sourced** from `customrecord_sang_clasificacion_clientes.custrecord_sang_porcent_desc_cat` via `custentity_sang_clasi_cliente_ventas`.
-- **Legacy conflict**: `drt_ci_costo_venta_cs.js` `validateLine` overwrites `rate`/`price` on line commit. Its 4 deployments were deleted in production (user-confirmed, 2026-11) and the `<scriptdeployments>` block was removed from `src/Objects/Terceros/customscript_drt_ci_costo_venta_cs.xml`. Never re-add deployments for it.
+- **Legacy conflict**: `drt_ci_costo_venta_cs.js` `validateLine` overwrites `rate`/`price` on line commit. Its 4 deployments were deleted in production (user-confirmed, 2026-11); the whole script record XML was removed from the project (2026-12) — the record remains untouched in the account. Never re-add the XML, its deployments, or a deploy-scope path for its file.
+- **Audience placeholders**: the 8 margin script deployments keep `<audsubsidiary>` empty (empty = all subsidiaries). Confirm the production audience in the UI before any deploy.
 - `deploy.xml` uses `sistema_margenes/*`, so the `.md` release notes are uploaded to the File Cabinet too.
 - `.gitignore` whitelists only `*.js`, `*.md`, `*.json`, `*.html`, `*.xml`, `.gitignore`. Other file types are silently untracked. `node_modules/` is excluded by the last rule; any new ignore must go after the `!` exceptions.
 
@@ -81,7 +82,7 @@ Skip by default (large or historical): `.opencode/skills/**` (5 MB of generic Ne
 
 ## 8. Commands
 - `suitecloud project:validate` — validate manifest, objects and dependencies.
-- `suitecloud project:deploy` — full deploy to `Almetal_PR` (explicit request only).
+- `suitecloud project:deploy` — full deploy to `Almetal-PR-Saul` (explicit request only).
 - `suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/<file>.js"` — single-file upload (explicit request only).
 - OpenCode commands: `.opencode/commands/validate-ns.md`, `.opencode/commands/sync-agents.md`.
 

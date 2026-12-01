@@ -29,13 +29,13 @@ Agent rules and task routing: see `AGENTS.md`. This file is the detailed referen
 │   └── 2026-11-24_soporte_intercompania_prompt_v1.md
 ├── .opencode/                        # OpenCode config: commands/, skills/ (generic NetSuite references, ~5 MB)
 ├── opencode.json                     # OpenCode models and bash permissions
-├── project.json                      # defaultAuthId = Almetal_PR
+├── project.json                      # defaultAuthId = Almetal-PR-Saul
 ├── suitecloud.config.js              # defaultProjectFolder = src
 └── src/
     ├── deploy.xml                    # Deploy scope
     ├── manifest.xml                  # ACCOUNTCUSTOMIZATION; required features CUSTOMRECORDS, UNITSOFMEASURE, SERVERSIDESCRIPTING
     ├── FileCabinet/SuiteScripts/
-    │   ├── drt_ci_costo_venta_cs.js  # Legacy third-party Client Script (DRT). Do not modify.
+    │   ├── drt_ci_costo_venta_cs.js  # Legacy third-party Client Script (DRT). Do not modify; out of deploy scope.
     │   └── sistema_margenes/
     │       ├── UE_Margin_System_Keeper.js   # User Event: injection, carry-over, buttons, save validation
     │       ├── CS_Margin_System.js          # Client Script: UI controller
@@ -45,7 +45,7 @@ Agent rules and task routing: see `AGENTS.md`. This file is the detailed referen
     └── Objects/
         ├── Custom Fields/{Custbody,Custcol,Custentity,Custitem}/   # Fields owned by this project
         ├── Scripts/                  # customscriptue_margin_system_keeper, customscriptcs_margin_system
-        ├── Terceros/                 # Third-party (DRT) fields and legacy script, kept for dependency validation
+        ├── Terceros/                 # Third-party (DRT) fields (legacy script record XML removed 2026-12)
         └── customlist_* / customrecord_*.xml
 ```
 
@@ -173,7 +173,7 @@ Imports: `N/error`, `N/log`. Exports `validateMarginRule(params)` and `isSubsidi
 No imports. Exports `calculateSurcharge(params)`. 0 governance.
 
 ### 4.5 `drt_ci_costo_venta_cs.js` — legacy Client Script 2.x (third party)
-Imports `N/runtime`, `N/search`, `N/ui/message`, `N/ui/dialog`. Entry points `validateLine`, `fieldChanged`, `postSourcing`. Uses `custcol_drt_rate_backup`, `custcol_drt_rate_block`, `custcol_pfpdescuento_`, `custcol_drt_descuento_maximo_art`, `custentity_drt_descuento_maxio`, `custentity_drt_modificacion_importe`. Contains 3 `debugger;` statements. Conflicted with the margin system (see `Margin_System_Diagnostic_Report.md`); its deployments were deleted in production and removed from the XML.
+Imports `N/runtime`, `N/search`, `N/ui/message`, `N/ui/dialog`. Entry points `validateLine`, `fieldChanged`, `postSourcing`. Uses `custcol_drt_rate_backup`, `custcol_drt_rate_block`, `custcol_pfpdescuento_`, `custcol_drt_descuento_maximo_art`, `custentity_drt_descuento_maxio`, `custentity_drt_modificacion_importe`. Contains 3 `debugger;` statements. Conflicted with the margin system (see `Margin_System_Diagnostic_Report.md`); its deployments were deleted in production. The script record XML was removed from the project (2026-12); the file stays in the repo, out of deploy scope.
 
 ---
 
@@ -184,7 +184,7 @@ Imports `N/runtime`, `N/search`, `N/ui/message`, `N/ui/dialog`. Entry points `va
 |---|---|---|---|
 | `customscriptue_margin_system_keeper` | usereventscript | `customdeploy_ue_margyn_system_keeper` (ESTIMATE), `_so`, `_inv`, `_cs` | `runasrole=ADMINISTRATOR`, `allroles=T` |
 | `customscriptcs_margin_system` | clientscript | `customdeploy_cs_margyn_system` (ESTIMATE), `_so`, `_inv`, `_cs` | Param `custscript_alm_price_lvl_subsidiaria` (INTEGER, COMPANY, default `6`) |
-| `customscript_drt_ci_costo_venta_cs` | clientscript (legacy) | None (former `customdeploy_drt_ci_costo_venta_cs`, `_in_cs`, `_cs_cs`, `_es_cs` deleted) | Script record kept only so the `.js` file and SDF dependencies validate |
+| `customscript_drt_ci_costo_venta_cs` | clientscript (legacy) | None (former `customdeploy_drt_ci_costo_venta_cs`, `_in_cs`, `_cs_cs`, `_es_cs` deleted) | Script record XML removed from the project (2026-12); the record remains in the account. Its `.js` stays in the repo, out of deploy scope |
 
 ### 5.2 Custom records and lists
 | ID | Fields | Notes |
@@ -234,7 +234,7 @@ Imports `N/runtime`, `N/search`, `N/ui/message`, `N/ui/dialog`. Entry points `va
 | `custcol_pfpdescuento_` | PERCENT | Legacy script only |
 
 ### 5.7 Third-party objects (`src/Objects/Terceros/`, read-only)
-`custcol_drt_sobre_cargo` (CHECKBOX, surcharge toggle), `custcol_drt_unidad_stock` (SELECT, sourced stock unit), `custcol_drt_rate_backup`, `custcol_drt_rate_block`, `custcol_drt_descuento_maximo_art`, `custentity_drt_descuento_maxio`, `custentity_drt_modificacion_importe`, `custentitydrt_descuieno_maxcustomoe`, `custitem_drt_ci_margen_para_venta`, `custitem_drt_cp_largo`, `custitem_drt_nc_solicitar_corte`, `customscript_drt_ci_costo_venta_cs`.
+`custcol_drt_sobre_cargo` (CHECKBOX, surcharge toggle), `custcol_drt_unidad_stock` (SELECT, sourced stock unit), `custcol_drt_rate_backup`, `custcol_drt_rate_block`, `custcol_drt_descuento_maximo_art`, `custentity_drt_descuento_maxio`, `custentity_drt_modificacion_importe`, `custentitydrt_descuieno_maxcustomoe`, `custitem_drt_ci_margen_para_venta`, `custitem_drt_cp_largo`, `custitem_drt_nc_solicitar_corte`. The legacy script record `customscript_drt_ci_costo_venta_cs` was removed from the project on 2026-12; the record remains in the account.
 
 Manifest dependencies not in the repo: `customlist_sang_list_clasifi_client` (+ values), `custentity_sang_clasi_cliente_ventas`, `customrecord_pfp_fammargenes_.custrecord_drt_ci_m_margen`, `custitem_pfp_fammargenes_`, `custitem_drt_descuento_maximo`.
 
@@ -261,7 +261,7 @@ suitecloud project:deploy
 ```bash
 suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/CS_Margin_System.js"
 ```
-- Deploy target: `Almetal_PR` (production). Prefer a sandbox auth ID for tests.
+- Deploy target: `Almetal-PR-Saul` (production). Prefer a sandbox auth ID for tests.
 - `sistema_margenes/*` also uploads the `.md` notes to the File Cabinet.
 
 ---
@@ -284,3 +284,5 @@ suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/CS_Margin_System.
 | 2026-11-24 | Intercompany support (`custentity_alm_check_intercompania`, price level param) — `planes/2026-11-24_soporte_intercompania_plan_v2.md` |
 | 2026-11-24 | Legacy partner deployments deactivated, later deleted, in production to fix Aceros de Guasave line-commit revert — `Margin_System_Diagnostic_Report.md` |
 | 2026-11-28 | Legacy deployment block removed from `customscript_drt_ci_costo_venta_cs.xml`; `node_modules/` added to `.gitignore` |
+| 2026-12-01 | Client-side rate/amount consistency guard in CS `validateLine` via `core.isLineAmountConsistent` (slice 1/3, commit 2829053) |
+| 2026-12-01 | `project:validate` green again (95/95): 8 `<audsubsidiary>` `[ACCOUNT_SPECIFIC_VALUE]` placeholders cleared; legacy script record XML removed from the project (record untouched in the account); docs aligned to auth `Almetal-PR-Saul` |
