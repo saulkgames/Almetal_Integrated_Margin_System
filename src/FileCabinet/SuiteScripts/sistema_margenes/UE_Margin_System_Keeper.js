@@ -219,10 +219,10 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', './CM_Margin_System_Core
             }
 
             // Las subsidiarias usan el price level "SUBSIDIARIAS" ya calculado;
-            // no se valida jerarquía de descuentos ni se aplica sobrecargo.
+            // no se valida jerarquía de descuentos ni se aplica sobrecargo,
+            // pero sí se valida la consistencia Tarifa/Subtotal de cada línea.
             if (esSubsidiaria) {
-                log.debug('[CM_DEBUG] Cliente subsidiaria detectado. Se omite validación de márgenes.');
-                return;
+                log.debug('[CM_DEBUG] Cliente subsidiaria detectado. Se omite validación de márgenes (se valida consistencia).');
             }
 
             const lineCount = newRecord.getLineCount({ sublistId: 'item' });
@@ -232,6 +232,19 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', './CM_Margin_System_Core
                 const itemType = newRecord.getSublistValue({ sublistId: 'item', fieldId: 'itemtype', line: i });
 
                 if (itemType === 'Group' || itemType === 'Kit' || itemType === 'EndGroup') continue;
+
+                // Consistency guard: applies to every priced line, subsidiary included.
+                const rate = parseFloat(newRecord.getSublistValue({ sublistId: 'item', fieldId: 'rate', line: i })) || 0;
+                const amount = parseFloat(newRecord.getSublistValue({ sublistId: 'item', fieldId: 'amount', line: i })) || 0;
+                const quantity = parseFloat(newRecord.getSublistValue({ sublistId: 'item', fieldId: 'quantity', line: i })) || 0;
+                if (!core.isLineAmountConsistent({ rate, amount, quantity })) {
+                    throw error.create({
+                        name: 'ERR_INCONSISTENCIA_TARIFA_SUBTOTAL',
+                        message: `Línea ${i + 1}: el subtotal (${amount}) no corresponde a Tarifa (${rate}) × Cantidad (${quantity}).`
+                    });
+                }
+
+                if (esSubsidiaria) continue; // subsidiary: consistency only, skip margin hierarchy
 
                 const descSolicitado = (parseFloat(newRecord.getSublistValue({
                     sublistId: 'item',
@@ -277,7 +290,10 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', './CM_Margin_System_Core
 
         } catch (e) {
             // Re-lanzamos nuestros errores de validación de negocio para bloquear el guardado
-            if (e.name === 'ERR_CAPACIDAD_ARTICULO_EXCEDIDA' || e.name === 'ERR_LIMITE_CLIENTE_EXCEDIDO' || e.name === 'ERR_LIMITE_USUARIO_EXCEDIDO') {
+            if (e.name === 'ERR_CAPACIDAD_ARTICULO_EXCEDIDA' ||
+                e.name === 'ERR_LIMITE_CLIENTE_EXCEDIDO' ||
+                e.name === 'ERR_LIMITE_USUARIO_EXCEDIDO' ||
+                e.name === 'ERR_INCONSISTENCIA_TARIFA_SUBTOTAL') {
                 throw e;
             }
 
