@@ -58,8 +58,8 @@
   <showhierarchy>F</showhierarchy>
   <showinlist>F</showinlist>
   <sourcefilterby></sourcefilterby>
-  <sourcefrom>[scriptid=custentity_user_margin_limit]</sourcefrom>
-  <sourcelist>STDBODYEMPLOYEE</sourcelist>
+  <sourcefrom></sourcefrom>
+  <sourcelist></sourcelist>
   <storevalue>T</storevalue>
   <subtab>TRANSACTIONMAIN</subtab>
 </transactionbodycustomfield>

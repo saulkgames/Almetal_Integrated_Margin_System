@@ -247,15 +247,26 @@ define(['N/ui/dialog', 'N/search', 'N/runtime', './CM_Margin_System_Core', './CM
             // Silenciar validación mientras se cargan datos maestros del cliente.
             if (globalState.isLoadingCustomer) return true;
 
+            const itemType = rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'itemtype' });
+            if (itemType === 'Group' || itemType === 'Kit' || itemType === 'EndGroup') return true;
+
+            // Consistency guard: applies to every priced line (subsidiary and 0% included).
+            const lineRate = parseFloat(rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'rate' })) || 0;
+            const lineAmount = parseFloat(rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'amount' })) || 0;
+            const lineQuantity = parseFloat(rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'quantity' })) || 0;
+            if (!core.isLineAmountConsistent({ rate: lineRate, amount: lineAmount, quantity: lineQuantity })) {
+                dialog.alert({
+                    title: 'Inconsistencia de Línea',
+                    message: `El subtotal (${lineAmount}) no corresponde a Tarifa (${lineRate}) × Cantidad (${lineQuantity}). Revisa la línea.`
+                });
+                return false;
+            }
+
             // Las subsidiarias usan su propio price level; no aplican jerarquía de descuentos.
             if (globalState.esSubsidiaria) return true;
 
-            const itemType = rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'itemtype' });
             const descSolicitado = parseFloat(rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'custcol_mergn_desc_solicitado' })) || 0;
-
-            if (itemType === 'Group' || itemType === 'Kit' || itemType === 'EndGroup' || descSolicitado === 0) {
-                return true;
-            }
+            if (descSolicitado === 0) return true;
 
             const params = {
                 precioBase: parseFloat(rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'rate' })) || 0,
@@ -440,6 +451,45 @@ define(['N/ui/dialog', 'N/search', 'N/runtime', './CM_Margin_System_Core', './CM
             }
         };
 
+        /**
+         * Computes the cutting surcharge for the currently selected item line.
+         * Single source for evaluateLineRules and processLineRecalculation.
+         * @param {Object} rec - Current record (client-side).
+         * @param {number} precioBaseReal - Base unit price before margin discount.
+         * @returns {number} Surcharge amount (single fee per line), 0 when it does not apply.
+         */
+        const computeCutSurcharge = (rec, precioBaseReal) => {
+            const idUnidadTransaccion = rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'units' });
+            const idUnidadBase = rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'custcol_drt_unidad_stock' });
+            const textoUnidad = (rec.getCurrentSublistText({ sublistId: 'item', fieldId: 'units' }) || '').toLowerCase();
+            const solicitarCorte = rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'custcol_sang_item_solicitar_corte' }) === true;
+            const aplicaSobreCargo = rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'custcol_drt_sobre_cargo' }) === true;
+
+            if (!(aplicaSobreCargo && solicitarCorte && idUnidadTransaccion && idUnidadBase && (idUnidadTransaccion !== idUnidadBase))) {
+                console.log('[CM_DEBUG] Unidades base intactas o banderas apagadas. No se requiere sobrecargo.');
+                return 0;
+            }
+
+            const unidadesValidasParaCorte = ['m', 'mt', 'mts', 'm2'];
+            if (!unidadesValidasParaCorte.includes(textoUnidad)) {
+                console.log(`[CM_DEBUG] Cambio de unidad a '${textoUnidad}', pero no aplica para cortes. Se omite el motor CM.`);
+                return 0;
+            }
+
+            const paramsSobrecargo = {
+                precioBase: precioBaseReal,
+                quantity: parseFloat(rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'quantity' })) || 0,
+                largoArticulo: parseFloat(rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'custcol_sang_hidden_item_largo' })) || 0,
+                solicitarCorte,
+                aplicaSobreCargo,
+                configSurcharge: globalState.configSobrecargos
+            };
+            console.log('[CM_DEBUG] Parámetros para cálculo de sobrecargo:', paramsSobrecargo);
+            const montoCargo = surchargeCore.calculateSurcharge(paramsSobrecargo);
+            console.log(`[CM_DEBUG] Filtros superados. Cargo calculado: $${montoCargo}`);
+            return montoCargo;
+        };
+
         const processLineRecalculation = (rec, nuevaReduccion, nuevoTermino, lineCount) => {
             globalState.isRecalculating = true;
             globalState.reduccionServicioActual = nuevaReduccion;
@@ -486,9 +536,20 @@ define(['N/ui/dialog', 'N/search', 'N/runtime', './CM_Margin_System_Core', './CM
 
                     if (result.isValid) {
                         // 6. Seteamos todos los campos monetarios para asegurar congruencia total
+                        // (amount = rate * qty, con el sobrecargo de corte cobrado una sola vez por línea).
+                        const qty = parseFloat(rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'quantity' })) || 0;
+                        const surcharge = computeCutSurcharge(rec, precioBaseReal);
+
+                        const montoTotalFinal = Math.round(((result.finalPrice * qty) + surcharge + Number.EPSILON) * 100) / 100;
+                        const rateEquivalente = qty > 0
+                            ? Math.round((montoTotalFinal / qty + Number.EPSILON) * 100) / 100
+                            : result.finalPrice;
+
                         rec.setCurrentSublistValue({ sublistId: 'item', fieldId: 'price', value: -1, ignoreFieldChange: true });
-                        rec.setCurrentSublistValue({ sublistId: 'item', fieldId: 'rate', value: result.finalPrice, ignoreFieldChange: true });
+                        rec.setCurrentSublistValue({ sublistId: 'item', fieldId: 'rate', value: rateEquivalente, ignoreFieldChange: true });
+                        rec.setCurrentSublistValue({ sublistId: 'item', fieldId: 'amount', value: montoTotalFinal, ignoreFieldChange: true });
                         rec.setCurrentSublistValue({ sublistId: 'item', fieldId: 'custcol_margen_aplicado', value: result.appliedMargin, ignoreFieldChange: true });
+                        rec.setCurrentSublistValue({ sublistId: 'item', fieldId: 'custcol_sang_monto_sobrecargo_apli', value: surcharge, ignoreFieldChange: true });
                     } else {
                         console.warn(`[CM_WARN] El recálculo de la línea ${i} falló las reglas del core.`);
                     }
@@ -522,40 +583,7 @@ define(['N/ui/dialog', 'N/search', 'N/runtime', './CM_Margin_System_Core', './CM
                 ? precioRespaldo
                 : (parseFloat(rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'rate' })) || 0);
 
-            const idUnidadTransaccion = rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'units' });
-            const idUnidadBase = rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'custcol_drt_unidad_stock' });
-            const textoUnidad = (rec.getCurrentSublistText({ sublistId: 'item', fieldId: 'units' }) || '').toLowerCase();
-            const solicitarCorte = rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'custcol_sang_item_solicitar_corte' }) === true;
-            const aplicaSobreCargo = rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'custcol_drt_sobre_cargo' }) === true;
-
-            let montoCargoFisico = 0;
-
-            if (aplicaSobreCargo && solicitarCorte && idUnidadTransaccion && idUnidadBase && (idUnidadTransaccion !== idUnidadBase)) {
-
-                const unidadesValidasParaCorte = ['m', 'mt', 'mts', 'm2'];
-
-                if (unidadesValidasParaCorte.includes(textoUnidad)) {
-                    // Pasa ambos filtros: Calculamos el sobrecargo
-                    const paramsSobrecargo = {
-                        precioBase: precioBaseReal,
-                        quantity: parseFloat(rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'quantity' })) || 0,
-                        largoArticulo: parseFloat(rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'custcol_sang_hidden_item_largo' })) || 0,
-                        solicitarCorte: solicitarCorte,
-                        aplicaSobreCargo: aplicaSobreCargo,
-                        configSurcharge: globalState.configSobrecargos
-                    };
-                    console.log('[CM_DEBUG] Parámetros para cálculo de sobrecargo:', paramsSobrecargo);
-                    montoCargoFisico = surchargeCore.calculateSurcharge(paramsSobrecargo);
-                    console.log(`[CM_DEBUG] Filtros superados. Cargo calculado: $${montoCargoFisico}`);
-                } else {
-                    // Falla el Filtro 2 (ej. cambió de Pieza a Kilogramo). Ahorramos memoria.
-                    console.log(`[CM_DEBUG] Cambio de unidad a '${textoUnidad}', pero no aplica para cortes. Se omite el motor CM.`);
-                }
-
-            } else {
-                // Falla el Filtro 1 (Unidades iguales o banderas apagadas)
-                console.log(`[CM_DEBUG] Unidades base intactas o banderas apagadas. No se requiere sobrecargo.`);
-            }
+            const montoCargoFisico = computeCutSurcharge(rec, precioBaseReal);
 
             if (descSolicitado === 0 && montoCargoFisico === 0) {
                 const currentPriceLvl = rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'price' });

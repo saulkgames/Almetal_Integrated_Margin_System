@@ -12,5 +12,5 @@
 !*.html
 !*.xml
 
-# 4. Dependencias locales de Node.js (no versionar)
+# 4. Ignore dependencies (must stay last: overrides the !*.js/!*.json/!*.md exceptions)
 node_modules/

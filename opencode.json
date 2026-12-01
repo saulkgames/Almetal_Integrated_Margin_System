@@ -1,6 +1,6 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "opencode-go/kimi-k2.7-code",
+  "model": "opencode-go/GLM-5.3",
   "small_model": "opencode-go/claude-haiku-5-5",
   "agent": {
     "plan": {
@@ -9,7 +9,7 @@
       "reasoningEffort": "high"
     },
     "build": {
-      "model": "opencode-go/kimi-k2.7-code",
+      "model": "opencode-go/GLM-5.3",
       "variant": "low",
       "reasoningEffort": "low"
     },
