@@ -50,6 +50,9 @@ define(['N/ui/dialog', 'N/search', 'N/runtime', './CM_Margin_System_Core', './CM
          * GATILLO 1: Inicialización de la página. Se lee el estado base inyectado por User Event.
          */
         const pageInit = (context) => {
+            // Invoice line lock first: independent of the margin fields checked below.
+            installCopyPreviousBlock(context.currentRecord);
+
             try {
                 const rec = context.currentRecord;
 
@@ -291,6 +294,68 @@ define(['N/ui/dialog', 'N/search', 'N/runtime', './CM_Margin_System_Core', './CM
             }
 
             return true;
+        };
+
+        /**
+         * Invoice line lock (UI only). The User Event sets the hidden flag `custpage_alm_inv_line_lock`
+         * on Invoices created from a Sales Order (CREATE and EDIT); the Client Script blocks the row buttons
+         * and the User Event rejects changed lines on EDIT save.
+         */
+        const isInvoiceLineLockActive = (rec) => {
+            try {
+                return rec.getValue({ fieldId: 'custpage_alm_inv_line_lock' }) === true;
+            } catch (e) {
+                return false;
+            }
+        };
+
+        const notifyInvoiceLineLocked = (message) => {
+            dialog.alert({ title: 'Líneas de factura protegidas', message });
+        };
+
+        /**
+         * Insert / Remove buttons: supported entry points; returning false cancels the action.
+         */
+        const blockInvoiceLineChange = (context) => {
+            if (context.sublistId !== 'item' || !isInvoiceLineLockActive(context.currentRecord)) return true;
+
+            notifyInvoiceLineLocked('Esta factura proviene de una Orden de Venta. No se permite insertar ni eliminar líneas de artículos.');
+            return false;
+        };
+
+        const validateInsert = (context) => blockInvoiceLineChange(context);
+
+        const validateDelete = (context) => blockInvoiceLineChange(context);
+
+        /**
+         * "Copiar anterior" (`#item_copy`, onclick `item_machine.copyline()`) has no SuiteScript entry point.
+         * UNSUPPORTED DOM hook: a capture-phase click listener on `document` runs before the button's inline
+         * onclick and cancels it. Depends only on the button id; if NetSuite changes that id the hook stops
+         * working silently, and the EDIT save guard in the User Event remains as the only protection.
+         */
+        const COPY_PREVIOUS_BUTTON_SELECTOR = '#item_copy';
+        let isCopyPreviousBlockInstalled = false;
+
+        const installCopyPreviousBlock = (rec) => {
+            if (isCopyPreviousBlockInstalled || !isInvoiceLineLockActive(rec)) return;
+
+            try {
+                if (typeof document === 'undefined') return;
+
+                document.addEventListener('click', (event) => {
+                    const button = event.target && event.target.closest
+                        ? event.target.closest(COPY_PREVIOUS_BUTTON_SELECTOR)
+                        : null;
+                    if (!button) return;
+
+                    event.stopImmediatePropagation();
+                    event.preventDefault();
+                    notifyInvoiceLineLocked('Esta factura proviene de una Orden de Venta. No se permite copiar líneas de artículos.');
+                }, true);
+                isCopyPreviousBlockInstalled = true;
+            } catch (e) {
+                console.warn('[CM_WARN] No se pudo instalar el bloqueo de Copiar anterior:', e);
+            }
         };
 
         // ========================================================================
@@ -664,6 +729,8 @@ define(['N/ui/dialog', 'N/search', 'N/runtime', './CM_Margin_System_Core', './CM
             pageInit,
             fieldChanged,
             postSourcing,
-            validateLine
+            validateLine,
+            validateInsert,
+            validateDelete
         };
     });

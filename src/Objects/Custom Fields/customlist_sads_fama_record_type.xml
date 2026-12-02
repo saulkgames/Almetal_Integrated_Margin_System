@@ -1,0 +1,54 @@
+<customlist scriptid="customlist_sads_fama_record_type">
+  <description></description>
+  <isinactive>F</isinactive>
+  <ismatrixoption>F</ismatrixoption>
+  <isordered>T</isordered>
+  <name>Fama - Tipo de Registro</name>
+  <customvalues>
+    <customvalue scriptid="val_sads_fama_rectype_factura">
+      <abbreviation></abbreviation>
+      <isinactive>F</isinactive>
+      <value>Factura</value>
+    </customvalue>
+    <customvalue scriptid="val_sads_fama_rectype_venta_contado">
+      <abbreviation></abbreviation>
+      <isinactive>F</isinactive>
+      <value>Venta al Contado</value>
+    </customvalue>
+    <customvalue scriptid="val_sads_fama_rectype_nota_credito">
+      <abbreviation></abbreviation>
+      <isinactive>F</isinactive>
+      <value>Nota de Crédito</value>
+    </customvalue>
+    <customvalue scriptid="val_sads_fama_rectype_pago_cliente">
+      <abbreviation></abbreviation>
+      <isinactive>F</isinactive>
+      <value>Pago de Cliente</value>
+    </customvalue>
+    <customvalue scriptid="val_sads_fama_rectype_comp_traslado">
+      <abbreviation></abbreviation>
+      <isinactive>F</isinactive>
+      <value>Comprobante de Traslado</value>
+    </customvalue>
+    <customvalue scriptid="val_sads_fama_rectype_remolque_cp">
+      <abbreviation></abbreviation>
+      <isinactive>F</isinactive>
+      <value>Remolque Carta Porte</value>
+    </customvalue>
+    <customvalue scriptid="val_sads_fama_rectype_config_pac">
+      <abbreviation></abbreviation>
+      <isinactive>F</isinactive>
+      <value>Configuración PAC</value>
+    </customvalue>
+    <customvalue scriptid="val_sads_fama_rectype_reembolso_contado">
+      <abbreviation></abbreviation>
+      <isinactive>F</isinactive>
+      <value>Reembolso de Venta de Contado</value>
+    </customvalue>
+    <customvalue scriptid="val_sads_fama_rectype_otro_custom">
+      <abbreviation></abbreviation>
+      <isinactive>F</isinactive>
+      <value>Otro Registro Custom</value>
+    </customvalue>
+  </customvalues>
+</customlist>

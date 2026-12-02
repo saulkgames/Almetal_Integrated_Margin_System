@@ -18,9 +18,10 @@ Always-loaded context for AI agents. Keep it short. Full object catalog, math an
 
 ## 2. Project snapshot
 - NetSuite SDF `ACCOUNTCUSTOMIZATION`. SDF root `src/` (`suitecloud.config.js`). Auth ID `Almetal-PR-Saul` (`project.json`, production).
-- Purpose: margin-discount hierarchy + cutting surcharge + intercompany (subsidiary customer) pricing on `estimate`, `salesorder`, `invoice`, `cashsale`.
+- Purpose: margin-discount hierarchy + cutting surcharge + intercompany (subsidiary customer) pricing on `estimate`, `salesorder`, `invoice`, `cashsale`; plus a UI-only item-line lock on Invoices created from a Sales Order (README §2.7).
+- In progress: Special Quotations System, 9 slices (`planes/Cotizaciones_especiales/2026-12-01_special_quotes_slices.md`, plan v3 beside it). Slice 2 (Invoice line lock) is implemented; slices 3–9 are not in the code. Special forms (requester-supplied IDs, not verified in the account): Estimate `384`, Sales Order `386`, Invoice `385`.
 - `src/deploy.xml` scope: `~/FileCabinet/SuiteScripts/sistema_margenes/*`, `~/Objects/*`. Legacy `drt_ci_costo_venta_cs.js` stays in the repo but is out of deploy scope.
-- All active code lives in `src/FileCabinet/SuiteScripts/sistema_margenes/` (4 files, ~1,000 lines total).
+- All active code lives in `src/FileCabinet/SuiteScripts/sistema_margenes/` (4 files, ~1,360 lines total).
 
 ## 3. Context routing (read only what the task needs)
 | Task | Read | Also update |
@@ -28,25 +29,28 @@ Always-loaded context for AI agents. Keep it short. Full object catalog, math an
 | Discount math / hierarchy rule / line consistency | `CM_Margin_System_Core.js` | Duplicated inline hierarchy rule in `UE_Margin_System_Keeper.js` `beforeSubmit`; callers in `CS_Margin_System.js` (`validateLine`, `evaluateLineRules`, `processLineRecalculation`) and UE `beforeSubmit` (`isLineAmountConsistent`) |
 | Cutting surcharge tiers / minimum | `CM_Surcharge_System_Core.js` | `CS_Margin_System.js` `computeCutSurcharge` (used by `evaluateLineRules` and `processLineRecalculation`); tier config injection in UE `beforeLoad` |
 | UI behavior, price level forcing, dialogs | `CS_Margin_System.js` | — |
+| Sales-Order-created Invoice item-line lock (UI only) | `UE_Margin_System_Keeper.js` (`lockInvoiceItemColumns`, `INVOICE_LOCKED_ITEM_COLUMNS`) | `UE_Margin_System_Keeper.js` `assertInvoiceLinesUnchanged` (`beforeSubmit`); `CS_Margin_System.js` `validateInsert`/`validateDelete`; README §2.7 and §4.1; keep this guard ahead of form-specific margin bypasses |
 | Save-time validation, field injection, transform carry-over, Estimate buttons | `UE_Margin_System_Keeper.js` | — |
 | Intercompany / subsidiary flow | `CM_Margin_System_Core.js#isSubsidiaryCustomer`, CS (`globalState.esSubsidiaria`, `postSourcing`), UE `beforeSubmit` | `src/Objects/Scripts/customscriptcs_margin_system.xml` (param `custscript_alm_price_lvl_subsidiaria`) |
 | Field definition / sourcing / type | `src/Objects/Custom Fields/{Custbody,Custcol,Custentity,Custitem}/<id>.xml` | README §5 catalog |
 | Script deployments / params | `src/Objects/Scripts/*.xml` | — |
 | Freight levels / surcharge config records | `src/Objects/customrecord_*.xml`, `customlist_freigth_level_service.xml` | — |
+| Shared SADS Logger and categories | `src/FileCabinet/SuiteScripts/Facturama_Integration/lib/sads_fama_logger.js`, `src/Objects/Custom Fields/customrecord_sads_fama_logger.xml`, `customlist_sads_fama_*.xml` | README §4.5 and §5.2; deploy scope and category allowlist must stay aligned |
 | Legacy conflict analysis | `Margin_System_Diagnostic_Report.md`, `drt_ci_costo_venta_cs.js` | — |
+| Special Quotations slices (next: Slice 3 margin bypass on forms 384/385/386) | `planes/Cotizaciones_especiales/2026-12-01_special_quotes_slices.md`, then `..._plan_v3.md` | README §2.7, §8.2; this file when behavior changes |
 
-Skip by default (large or historical): `.opencode/skills/**` (5 MB of generic NetSuite references; open a single reference file only when needed), `planes/**` (approved historical plans), `sistema_margenes/*.md` (stale release notes, wrong IDs), `src/manifest.xml`, `src/Objects/Terceros/**`.
+Skip by default (large or historical): `.opencode/skills/**` (5 MB of generic NetSuite references; open a single reference file only when needed), `planes/**` except `planes/Cotizaciones_especiales/` (the rest are approved historical plans), `sistema_margenes/*.md` (stale release notes, wrong IDs), `src/manifest.xml`, `src/Objects/Terceros/**`.
 
 ## 4. Execution flow (summary; details in README §4)
-1. **UE `beforeLoad` CREATE**: injects current user's `custentity_user_margin_limit` into `custbody_curr_user_discount_limit`; injects `customrecord_sang_conf_sobrecargos` ID `1` tiers (÷100) as JSON into `custbody_sang_hidden_surcharge_config`; `carryOverMarginState()` copies header/line margin fields from `createdfrom` (`estimate`/`salesorder`) by line index.
+1. **UE `beforeLoad` CREATE/EDIT**: first `lockInvoiceItemColumns()` (Invoice with `createdfrom` = Sales Order, UI context → main `item` columns `DISABLED` + hidden flag `custpage_alm_inv_line_lock`; README §2.7). On CREATE: injects current user's `custentity_user_margin_limit` into `custbody_curr_user_discount_limit`; injects `customrecord_sang_conf_sobrecargos` ID `1` tiers (÷100) as JSON into `custbody_sang_hidden_surcharge_config`; `carryOverMarginState()` copies header/line margin fields from `createdfrom` (`estimate`/`salesorder`) by line index.
 2. **UE `beforeLoad` VIEW**: `hideEstimateOnlyButtons()` (estimate only): term `2` hides `createsalesord`; terms `1`/`3` hide `createcashsale` and `createinvoice`.
-3. **CS `pageInit`**: aborts if required body fields are missing (`isFieldAvailable`); loads limits into `globalState`; calls `handleCustomerChange` if `entity` is set.
+3. **CS `pageInit`**: first `installCopyPreviousBlock()` (flag `custpage_alm_inv_line_lock` set → capture-phase click listener cancels `#item_copy`); then aborts if required body fields are missing (`isFieldAvailable`); loads limits into `globalState`; calls `handleCustomerChange` if `entity` is set.
 4. **CS `handleCustomerChange`**: async lookup of customer limit, service-level record and `custentity_alm_check_intercompania`; sets `globalState.esSubsidiaria`; disables `custbody_freigth_service_terms` until resolved.
 5. **CS `postSourcing`** (`item`/`units`): subsidiary → force `price` = script param (default `6`) and stop. Otherwise toggle `custcol_drt_sobre_cargo`, force `price` = `1`, wait for `price` sourcing, `backupBasePrice()` (rate → `custcol_precio_sin_margen`), then `evaluateLineRules`.
 6. **CS `evaluateLineRules`**: base = `custcol_precio_sin_margen` (fallback `rate`); surcharge once per line via `computeCutSurcharge`; sets `price` = `-1`, `rate`, `amount`, `custcol_margen_aplicado`, `custcol_sang_monto_sobrecargo_apli`. Invalid → alert and clear discount.
 7. **CS `validateLine`**: skipped when `isRecalculating`, `isLoadingCustomer`, or `Group`/`Kit`/`EndGroup`. Blocks any priced line (including subsidiary and 0% discount) if `core.isLineAmountConsistent` fails; then blocks non-subsidiary lines with discount > 0 if `core.validateMarginRule` fails.
 8. **CS `handleTermsChange`**: stricter freight term + lines → confirm → `processLineRecalculation` (recomputes `rate`, `amount` and surcharge via `computeCutSurcharge`); cancel → `setTimeout` rollback.
-9. **UE `beforeSubmit`** CREATE/EDIT: on every non `Group`/`Kit`/`EndGroup` line (including subsidiary customers), validates `core.isLineAmountConsistent` (`ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`); then for non-subsidiary lines with discount > 0 validates the hierarchy (`ERR_CAPACIDAD_ARTICULO_EXCEDIDA`, `ERR_LIMITE_CLIENTE_EXCEDIDO`, `ERR_LIMITE_USUARIO_EXCEDIDO`), wrapper `ERR_SISTEMA_MARGENES`.
+9. **UE `beforeSubmit`** CREATE/EDIT: first `assertInvoiceLinesUnchanged()` (EDIT, UI, Sales Order source: any added/removed/changed locked-column line vs `oldRecord` → `ERR_FACTURA_LINEAS_BLOQUEADAS`, outside the margin `try/catch`); then on every non `Group`/`Kit`/`EndGroup` line (including subsidiary customers), validates `core.isLineAmountConsistent` (`ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`); then for non-subsidiary lines with discount > 0 validates the hierarchy (`ERR_CAPACIDAD_ARTICULO_EXCEDIDA`, `ERR_LIMITE_CLIENTE_EXCEDIDO`, `ERR_LIMITE_USUARIO_EXCEDIDO`), wrapper `ERR_SISTEMA_MARGENES`.
 
 ## 5. Invariants and unit conventions
 - `getValue` on PERCENT fields and `parseFloat(lookupFields(...))` both yield `0–100` (e.g. `15`). Callers divide by 100 before calling the core.
@@ -70,6 +74,8 @@ Skip by default (large or historical): `.opencode/skills/**` (5 MB of generic Ne
 - **Legacy conflict**: `drt_ci_costo_venta_cs.js` `validateLine` overwrites `rate`/`price` on line commit. Its 4 deployments were deleted in production (user-confirmed, 2026-11); the whole script record XML was removed from the project (2026-12) — the record remains untouched in the account. Never re-add the XML, its deployments, or a deploy-scope path for its file.
 - **Audience placeholders**: the 8 margin script deployments keep `<audsubsidiary>` empty (empty = all subsidiaries). Confirm the production audience in the UI before any deploy.
 - `deploy.xml` uses `sistema_margenes/*`, so the `.md` release notes are uploaded to the File Cabinet too.
+- **Invoice item-line lock is UI-only, three layers**: (1) UE `beforeLoad` sets the main `item` columns (incl. `grossamt`, `tax1amt`) to `DISABLED` (`INLINE` hides them on the Invoice) and adds hidden flag `custpage_alm_inv_line_lock` for Sales Order sources (fail closed on lookup error); (2) CS `validateInsert`/`validateDelete` block with an alert, and `installCopyPreviousBlock` cancels clicks on `#item_copy` via a capture-phase listener (unsupported DOM hook; breaks silently if NetSuite renames the id); (3) UE `beforeSubmit` `assertInvoiceLinesUnchanged` blocks EDIT saves with `ERR_FACTURA_LINEAS_BLOQUEADAS` (outside the margin `try/catch`). No server guard on CREATE; CS programmatic line changes are not stopped; CSV, web services and SuiteScript are not covered. Keep the lock call first in `beforeLoad`, ahead of any form-specific bypass.
+- **Shared Logger category is a closed contract**: a module label must exist in both `customlist_sads_fama_module_type` and `sads_fama_logger.js` `MODULE_LABELS`, or it silently falls back to `Custom Module`. `Facturama_Integration/` is outside `sistema_margenes/*`; explicitly include the Logger file in deploy scope when used.
 - `.gitignore` whitelists only `*.js`, `*.md`, `*.json`, `*.html`, `*.xml`, `.gitignore`. Other file types are silently untracked. `node_modules/` is excluded by the last rule; any new ignore must go after the `!` exceptions.
 
 ## 7. Known open issues (from code reading; confirm in sandbox before fixing)
@@ -79,6 +85,7 @@ Skip by default (large or historical): `.opencode/skills/**` (5 MB of generic Ne
 | K2 | Switching an existing transaction to a subsidiary customer does not re-price existing lines (plan TC-03). | `CS_Margin_System.js` `handleCustomerChange` |
 | K3 | Lines with `custcol_margen_estandar = 0` and any discount or surcharge throw `MATH_DIV_BY_ZERO_PREVENTION`. | `CM_Margin_System_Core.js` |
 | K5 | Surcharge tiers use `||` fallbacks, so a configured `0` becomes the default (0.20/0.15/0.10/0.05). | `CM_Surcharge_System_Core.js` |
+| K6 | On a locked Invoice the CS can still change lines programmatically (`convertLinesForCustomerType`, `processLineRecalculation`); the lock does not stop them. Special forms: fixed by the Slice 3 bypass; normal forms: decide in Slice 6. | `CS_Margin_System.js` |
 
 ## 8. Commands
 - `suitecloud project:validate` — validate manifest, objects and dependencies.

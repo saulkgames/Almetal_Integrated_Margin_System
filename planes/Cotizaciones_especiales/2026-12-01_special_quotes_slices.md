@@ -1,11 +1,17 @@
-# Special Quotations System — Slice Plan
+# Special Quotations System — Slice Plan (revision 2)
 
 ## Control
 
 - Date: 2026-12-01
-- Related plan: `2026-12-01_special_quotes_plan_v2.md`
-- Source reference: user requirement in this conversation; no ticket ID supplied
-- Status: draft; implementation and production tests require explicit approval
+- Related plan: `2026-12-01_special_quotes_plan_v3.md`
+- Source reference: special-quotations requirement and separate general Invoice line-lock requirement in this conversation; no ticket IDs supplied
+- Status: approved by requester; requester-led implementation
+
+## Revision history
+
+- Revision 1: initial five-slice plan.
+- Revision 2: added the separate general Invoice line-lock requirement; clarified that Invoice posting on save is expected and approval of its source Sales Order is sufficient; split pricing initialization, nonzero validation, and transformation preservation; recorded the locally available Logger dependency and TOTP documents generated outside this repository.
+- Approval: requester approved v3 and this slice order on 2026-12-01; requester will implement the slices independently.
 
 ## Delivery rule
 
@@ -25,103 +31,178 @@ Implement one slice at a time. Close each slice with verification against its ac
 
 ### Acceptance
 
-- Three forms exist in PRD and cannot be switched by the transaction user.
-- The requester provides the exact form IDs by transaction type.
+- Three forms exist and cannot be switched by the transaction user.
+- The requester supplied form IDs: Estimate `384`, Sales Order `386`, Invoice `385`; the IDs are not independently live-account-verified in this session.
 - The fields needed for item entry and editable price are available to the seller.
 
-## Slice 2 — Isolate the margin system
+## Slice 2 — General Invoice item-line lock
+
+**Source reference:** Separate general Invoice requirement in the current conversation; no ticket ID supplied.
+**Detailed plan:** `2026-12-01_sales_invoice_line_lock_slice_plan.md`
+**Implementation target (revised 2026-12-02):** Existing `UE_Margin_System_Keeper.js` (`beforeLoad` and `beforeSubmit`, `customscriptue_margin_system_keeper`) plus blocking entry points in `CS_Margin_System.js` (`validateInsert`, `validateDelete`, and a Copy Previous click hook). The lock runs first in `beforeLoad` and `beforeSubmit`, ahead of any special-form margin bypass. The earlier Client Script `validateLine`/`validateField` design was dropped: `createdfrom` may not be set at `pageInit` and `validateLine` can fire accidentally.
+
+### Tasks
+
+- Apply to every Invoice whose `createdfrom` source is a Sales Order, regardless of `customform`.
+- In `beforeLoad` (CREATE/EDIT, UI context), set the main item columns (`item`, `quantity`, `units`, `price`, `rate`, `amount`, `grossamt`, `tax1amt`, `custcol_mergn_desc_solicitado`) to `DISABLED` (`INLINE` hides them on the Invoice form) and add the hidden flag `custpage_alm_inv_line_lock`.
+- In the Client Script, when the flag is set (CREATE and EDIT): `validateInsert` and `validateDelete` on the `item` sublist show an alert and block the action; a capture-phase click listener on `#item_copy` (Copy Previous, unsupported DOM hook) cancels the click with an alert. No listener on Insert/Remove.
+- In `beforeSubmit` (EDIT, UI context), block the save with `ERR_FACTURA_LINEAS_BLOQUEADAS` when item lines were added, removed or changed versus `oldRecord`.
+- Leave Invoice header fields and other sublists editable.
+- Keep the control active even when special-form logic bypasses margin behavior.
+- Do not change invoices from other source types or Cash Sales.
+
+### Acceptance
+
+- On any form, the main item columns of a Sales-Order-created Invoice are read-only in the UI.
+- Insert, Remove and Copy Previous are blocked with an alert on such an Invoice, in CREATE and EDIT; an existing Invoice with added, removed or changed item lines cannot be saved.
+- Header fields and non-item sublists remain editable.
+- Other Invoice origins and Cash Sale retain their existing behavior.
+- Documented limits: CSV, web services and other non-UI paths are out of scope; CREATE has no server guard (it relies on the DISABLED columns and the Client Script blocks); the Copy Previous hook depends on the `item_copy` button id and breaks silently if NetSuite renames it; the margin Client Script can still change lines programmatically until the special-form bypass of Slice 3.
+
+## Slice 3 — Isolate the margin system
 
 **Files:** existing margin Client Script/User Event and their SDF objects, only as needed.
 
 ### Tasks
-
+- Out of scope for this slice (record for Slice 6): the margin Client Script can still re-price lines of a locked Invoice on normal forms (convertLinesForCustomerType for subsidiary customers, processLineRecalculation on freight-term change). Slice 3 bypass covers only the three special forms. Para resolver esto editare MANUALMENTE el formulario de facrturas para que el campo Terminos de Entrega no pueda ser editado.
 - Identify special forms by the verified `customform` IDs.
 - Make the current margin Client Script return before its calculations/validations on those forms.
+- Ensure the Invoice item-line lock from Slice 2 runs before any special-form bypass.
 - Make the current margin User Event skip margin injections, carry-over, and margin validation on those forms.
+- On VIEW of the special Estimate form, remove `createcashsale` and `createinvoice` regardless of freight term, while leaving `createsalesord` available. Do not run the standard freight-term `hideEstimateOnlyButtons` behavior for that special form.
+- Keep server-side source/approval rules as the authority; the visible buttons are only a UI affordance.
 - Leave every non-special form and Cash Sale behavior unchanged.
 
 ### Acceptance
 
 - A special-form transaction does not execute margin calculations or margin validation.
+- A special Estimate shows only the native Sales Order conversion button for freight terms `1`, `2`, and `3`.
 - Existing forms preserve current behavior.
 - Cash Sale is unchanged.
 
-## Slice 3 — Temporary zero pricing and nonzero save guard
+## Slice 4 — Temporary zero pricing for manually added lines
 
 **Files:** new Client Script/User Event under `Sistema_cotizaciones_especiales/`.
 
 ### Tasks
 
 - On manual addition of a new item line, set price level to Custom (`-1`) and rate to `0` as an editable starting value.
+- The gross amount (`grossamt`) and tax amount (`tax1amt`) columns must also be `0`, like rate and subtotal (`amount`); IDs confirmed by the requester on 2026-12-02. Set `rate = 0` first and check whether NetSuite recalculates `amount`, `grossamt` and `tax1amt`; set them explicitly only if they do not update.
 - Do not reinitialize lines already present from a transform.
 - Permit the seller to enter a nonzero price.
-- Reject save if any priced sales item line has rate or amount equal to zero, or if transaction subtotal or total equals zero.
-- Preserve source line price level, rate, and amount through both supported transforms.
 
 ### Acceptance
 
-- Newly added manual item lines begin at Custom/zero and remain editable.
-- Zero-valued lines and zero subtotal/total cannot be saved.
-- Estimate → Sales Order and Sales Order → Invoice preserve the entered source values and do not reset them to zero.
-- Test coverage includes the account's actual item types, kits, groups, currency precision, and amount fields.
+- Newly added manual item lines begin at Custom/zero (rate, `amount`, `grossamt`, `tax1amt` all `0`) and remain editable.
+- A line present during transformation is not reset.
 
-## Slice 4 — Approval lifecycle, restrictions, and shared Logger
+## Slice 5 — Nonzero save validation
 
-**Files:** new approval entry points/domain module; Logger dependency and category list/allowlist updates as verified.
+**Files:** new User Event/domain logic under `Sistema_cotizaciones_especiales/`.
 
 ### Tasks
 
-- Use native approval status/SuiteFlow if PRD testing confirms pending Invoice does not post; otherwise present the documented fallback before coding the alternate.
-- Start every special transaction pending.
+- Reject save when a priced Inventory Part or Kit component row has rate or amount equal to zero.
+- Reject save when transaction subtotal or total equals zero.
+- `grossamt` and `tax1amt` are derived from rate and tax code and are not validated individually (a 0% tax rate can legitimately make `tax1amt` zero); confirm with the requester before adding them.
+- Exclude Group/EndGroup marker rows and validate their priced Inventory Part/Kit components instead.
+- Exclude other item row types unless separately approved.
+
+### Acceptance
+
+- A zero rate or amount on a priced Inventory Part/Kit component blocks save.
+- Zero subtotal or total blocks save.
+- Group/EndGroup marker rows do not trigger the zero guard.
+
+## Slice 6 — Preserve values through transformations
+
+**Files:** new User Event/domain logic under `Sistema_cotizaciones_especiales/`.
+
+### Tasks
+
+- Preserve source line price level, rate, and amount through Estimate → Sales Order and Sales Order → Invoice.
+- Preserve the special form on each supported transformation.
+- Do not transfer approval state to a transformed special Sales Order.
+- An Invoice from an approved Sales Order relies on the source Sales Order approval and posts on save; it has no separate approval gate in this release.
+
+### Acceptance
+
+- Both supported transforms preserve the stated source values and special form.
+- A transformed special Sales Order begins pending.
+- A Sales-Order-created Invoice posts normally and requires no separate Invoice approval.
+
+## Slice 7 — Approval lifecycle for special Estimates and Sales Orders
+
+**Files:** new approval entry points/domain module.
+
+### Tasks
+
+- Use native approval status/SuiteFlow for special Estimates and Sales Orders if PRD testing confirms the required lifecycle; otherwise present the documented fallback before coding the alternate.
+- Reject direct creation of special Sales Orders and Invoices; only Estimate → Sales Order → Invoice transformations are allowed.
+- Start every special Estimate and Sales Order pending.
 - Authorize one approval by an Administrator or an approver ID from the JSON parameter. Initial parameter value: `["1828"]`.
 - Permit self-approval.
 - Reset approved transactions to pending on edit.
-- Require a fresh approval for every transformed child.
-- While pending, block transform, delete, and void. Preserve the Estimate → Sales Order → Invoice path only.
-- Hide the pending Anular button using the verified `void` button ID and enforce the void block on the server.
-- Import the approved shared SADS Logger module, add `Módulo de Cotizaciones Especiales` to its list and allowlist, and test roles 1027 and 1020.
+- Editing an approved special Estimate or Sales Order resets it to pending; an already-pending record stays pending.
+- A transformed special Sales Order requires its own approval before transforming to Invoice.
+- Approval of the source Sales Order is sufficient for its Invoice transform; the Invoice posts on save and has no separate approval gate.
 
 ### Acceptance
 
 - Eligible approvers can approve; unlisted non-Administrators cannot.
 - The JSON parameter is parsed strictly; malformed JSON fails closed.
-- A pending record cannot be transformed, deleted, or voided.
-- An edit to an approved record returns it to pending.
-- Each transformed child is pending and carries the correct values/form.
-- Pending Invoice posting behavior is proven in PRD before release.
-- Logger calls persist under the new category for authorized execution roles.
-- Any production log-write test has separate explicit authorization.
+- A special Estimate/Sales Order starts pending, an authorized user can approve it, and an edit resets an approved record to pending.
+- A transformed special Sales Order is pending and cannot transform to Invoice until approved.
+- Direct special Sales Order or Invoice creation is blocked.
+- Invoice posting is normal; it relies on approval of its source Sales Order and is not held pending.
 
-## Slice 5 — TOTP research package (no implementation)
+## Slice 8 — Restrict pending special transactions
 
-**Owner:** Agent prepares the explanatory deliverables; requester/customer decides whether to add a future TOTP implementation slice.
+**Files:** approval User Event and UI action controls; exact implementation depends on verified platform behavior.
 
-### Deliverables
+### Tasks
 
-- Markdown research note.
-- Print-ready PDF using Letter page size unless the requester specifies A4.
-- Both documents use the same content and citations.
-
-### Required content
-
-- What authenticator/TOTP apps are and how the shared-secret/time-window model works.
-- A simple enrollment and approval example with no real secret or operational code.
-- Difference between login MFA and a per-approval step-up challenge.
-- NetSuite dependencies: `N/crypto` HMAC, individual enrollment, secure secret storage, permissions, QR generation, attempts/replay controls, clock drift, recovery, audit, and support.
-- Benefits, limitations, risks, and customer decision questions.
-- Explicit recommendation to keep TOTP out of the initial product until the customer requests it and storage/enrollment/recovery are designed.
+- Block transform, delete, and void for pending special Estimates and Sales Orders in the supported NetSuite UI flow.
+- Preserve the Estimate → Sales Order → Invoice path for approved transactions.
+- Hide the pending Anular button using the verified platform button identifier.
+- Ensure any server-side guard is limited to the agreed UI execution context; non-UI channels remain out of scope.
 
 ### Acceptance
 
-- The Markdown and PDF are consistent, sourced, and understandable to a non-developer.
-- The PDF is readable on printed pages and has no clipped text/tables.
-- No TOTP code, secret provisioning, custom record, or production configuration is added in this slice.
+- Pending special Estimates/Sales Orders cannot transform, delete, or void in the supported UI flow.
+- Approved Estimate → Sales Order and approved Sales Order → Invoice paths remain available.
+- The general Invoice item-line lock remains active on all Sales-Order-created Invoices, including special forms.
+
+## Slice 9 — Shared Logger integration
+
+**Files:** `Facturama_Integration/lib/sads_fama_logger.js`, SDF deploy scope, Logger list/module objects.
+
+### Tasks
+
+- Include the shared Logger file in deployment scope and validate its AMD module path from the new entry points.
+- Add `Módulo de Cotizaciones Especiales` to `customlist_sads_fama_module_type` and the Logger's closed `MODULE_LABELS` allowlist.
+- Verify Logger record and File Cabinet overflow permissions for roles 1027 and 1020.
+
+### Acceptance
+
+- Logger calls persist under the new category for authorized execution roles.
+- The Logger's own fallback does not silently classify this solution as `Custom Module`.
+- Any production log-write test has separate explicit authorization.
+
+## TOTP research package — generated externally; no implementation
+
+**Status:** Requester reports the Markdown and PDF were generated on another workstation. The research Markdown is present locally; the PDF is not tracked in this repository. No TOTP implementation is included.
+
+No agent action is required unless the requester asks to add the external PDF to this repository. If imported later, account for the repository's current file-type allowlist in `.gitignore`.
 
 ## Verification gates
 
 1. User approves the slice plan.
-2. User completes Slice 1 and supplies form IDs.
-3. Before any PRD implementation, verify role/workflow/Logger prerequisites and agree on controlled test records.
-4. For each code slice, user reviews the code before testing.
-5. User tests the slice and approves results before the next slice.
-6. Do not commit or deploy without the approvals required by project instructions and a separate explicit deployment request.
+2. User confirms the three forms are active/locked and supplies screenshots; IDs 384/386/385 have been supplied but not independently account-verified.
+3. Use only the approved special transform path; direct special Sales Order/Invoice creation is disallowed.
+4. Verify one representative Group/Kit structure to ensure RN-03 checks priced components and skips Group/EndGroup markers.
+5. Verify the general Invoice line lock on all forms and ensure special-form bypass logic never disables it.
+6. Before account runtime tests, verify role/workflow/Logger prerequisites and agree on controlled records that may post.
+7. For each code slice, user reviews the code before testing.
+8. User tests the slice and approves results before the next slice.
+9. Do not commit or deploy without the approvals required by project instructions and a separate explicit deployment request.

@@ -23,7 +23,7 @@ define(['N/error', 'N/log'], (error, log) => {
      * @returns {{isValid: boolean, errorMessage: string, appliedMargin: number, finalPrice: number}}
      */
     const validateMarginRule = (params) => {
-        const precioBase = parseFloat(params.precioBase) || 0;
+        const precioBase = parseFloat(params.precioBase) || 0; 
         const margenEstandar = parseFloat(params.margenEstandar) || 0;
         const descMargenSolicitado = parseFloat(params.descMargenSolicitado) || 0;
         const descMargenServicio = parseFloat(params.descMargenServicio) || 0;
@@ -38,7 +38,7 @@ define(['N/error', 'N/log'], (error, log) => {
 
         const costo = (precioBase * (100 - margenEstandar)) / 100;
         const margenAplicado = margenEstandar - (margenEstandar * descMargenSolicitado);
-
+        
         if (descMargenSolicitado > limiteArticulo) {
 
             isValid = false;

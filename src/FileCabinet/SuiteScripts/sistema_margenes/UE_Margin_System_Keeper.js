@@ -11,7 +11,149 @@
  * @RiotID - ares98
  */
 
-define(['N/search', 'N/runtime', 'N/error', 'N/record', './CM_Margin_System_Core'], (search, runtime, error, record, core) => {
+define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/ui/serverWidget', './CM_Margin_System_Core'], (search, runtime, error, record, serverWidget, core) => {
+
+    /**
+     * Item-sublist columns shown read-only on Sales-Order-created Invoices.
+     * Standard ids are the native item-line columns (`grossamt` = gross amount, `tax1amt` = tax amount, ids
+     * confirmed by the requester); the custom id is the only user-editable margin column.
+     */
+    const INVOICE_LOCKED_ITEM_COLUMNS = [
+        'item',
+        'quantity',
+        'units',
+        'price',
+        'rate',
+        'amount',
+        'grossamt',
+        'tax1amt',
+        'custcol_mergn_desc_solicitado'
+    ];
+
+    /** Hidden flag added by beforeLoad so the Client Script reads the server decision without any lookup. */
+    const INVOICE_LOCK_FLAG_FIELD = 'custpage_alm_inv_line_lock';
+
+    /** Numeric item columns compared with a tolerance in the save guard; the rest compare as strings. */
+    const INVOICE_NUMERIC_COLUMNS = ['quantity', 'rate', 'amount', 'grossamt', 'tax1amt', 'custcol_mergn_desc_solicitado'];
+
+    /**
+     * True when the record is an Invoice whose `createdfrom` source is a Sales Order.
+     * Fails closed: if a source exists but its type cannot be resolved, the Invoice is treated as locked.
+     */
+    const isSalesOrderSourcedInvoice = (newRecord) => {
+        if (newRecord.type !== 'invoice') return false;
+
+        const createdFrom = newRecord.getValue({ fieldId: 'createdfrom' });
+        if (!createdFrom) return false;
+
+        try {
+            const sourceTypeData = search.lookupFields({
+                type: 'transaction',
+                id: createdFrom,
+                columns: ['recordtype']
+            });
+            return sourceTypeData.recordtype === 'salesorder';
+        } catch (e) {
+            log.error({ title: '[CM_ERROR] isSalesOrderSourcedInvoice - tipo de origen no resuelto', details: e.message });
+            return true;
+        }
+    };
+
+    /**
+     * General Invoice item-line lock (UI only): sets the main item-sublist columns to DISABLED on every Invoice
+     * whose `createdfrom` source is a Sales Order, on any custom form, and adds a hidden flag for the Client Script.
+     * It does not depend on the margin fields and must run before any form-specific margin bypass.
+     * Header fields and other sublists stay editable. DISABLED is used because INLINE hides these columns on the
+     * Invoice form. It does not remove the native Insert/Remove/Copy Previous buttons: the Client Script blocks them
+     * (CREATE and EDIT) and assertInvoiceLinesUnchanged rejects changed lines on EDIT save. CSV, web services and
+     * SuiteScript are not covered.
+     */
+    const lockInvoiceItemColumns = (context) => {
+        const { newRecord, form } = context;
+
+        if (!form) return;
+        if (runtime.executionContext !== runtime.ContextType.USER_INTERFACE) return;
+        if (!isSalesOrderSourcedInvoice(newRecord)) return;
+
+        try {
+            const lockFlag = form.addField({
+                id: INVOICE_LOCK_FLAG_FIELD,
+                type: serverWidget.FieldType.CHECKBOX,
+                label: 'Invoice line lock'
+            });
+            lockFlag.updateDisplayType({ displayType: serverWidget.FieldDisplayType.HIDDEN });
+            lockFlag.defaultValue = 'T';
+        } catch (e) {
+            log.error({ title: 'Error en lockInvoiceItemColumns - campo bandera', details: e.message });
+        }
+
+        const itemSublist = form.getSublist({ id: 'item' });
+        if (!itemSublist) return;
+
+        INVOICE_LOCKED_ITEM_COLUMNS.forEach((fieldId) => {
+            try {
+                const column = itemSublist.getField({ id: fieldId });
+                // getField returns null when the column is not on the form.
+                if (column) column.updateDisplayType({ displayType: serverWidget.FieldDisplayType.DISABLED });
+            } catch (e) {
+                log.error({ title: `Error en lockInvoiceItemColumns - columna ${fieldId}`, details: e.message });
+            }
+        });
+    };
+
+    const readInvoiceLineValue = (rec, fieldId, line) => {
+        try {
+            return rec.getSublistValue({ sublistId: 'item', fieldId, line });
+        } catch (e) {
+            return '';
+        }
+    };
+
+    const isSameInvoiceLineValue = (fieldId, oldValue, newValue) => {
+        if (INVOICE_NUMERIC_COLUMNS.includes(fieldId)) {
+            return Math.abs((parseFloat(oldValue) || 0) - (parseFloat(newValue) || 0)) <= 0.0001;
+        }
+        const normalize = (value) => (value === null || value === undefined ? '' : String(value));
+        return normalize(oldValue) === normalize(newValue);
+    };
+
+    /**
+     * Save guard for the general Invoice item-line lock (UI only, EDIT only).
+     * Rejects the save when an existing Sales-Order-created Invoice has added, removed or changed item lines
+     * versus the stored record. Second line of defense behind the Client Script button blocks.
+     * Not covered here: CREATE (no oldRecord; there the Client Script blocks Insert/Remove/Copy Previous and the
+     * columns are DISABLED) and any non-UI channel. Must run before the margin validation try/catch, which
+     * re-wraps unknown errors.
+     */
+    const assertInvoiceLinesUnchanged = (context) => {
+        const { newRecord, oldRecord } = context;
+
+        if (context.type !== context.UserEventType.EDIT || !oldRecord) return;
+        if (runtime.executionContext !== runtime.ContextType.USER_INTERFACE) return;
+        if (!isSalesOrderSourcedInvoice(newRecord)) return;
+
+        const oldCount = oldRecord.getLineCount({ sublistId: 'item' });
+        const newCount = newRecord.getLineCount({ sublistId: 'item' });
+        if (oldCount !== newCount) {
+            throw error.create({
+                name: 'ERR_FACTURA_LINEAS_BLOQUEADAS',
+                message: `Esta factura proviene de una Orden de Venta: no se permite agregar ni eliminar líneas (antes ${oldCount}, ahora ${newCount}).`,
+                notifyOff: true
+            });
+        }
+
+        for (let i = 0; i < newCount; i++) {
+            for (const fieldId of INVOICE_LOCKED_ITEM_COLUMNS) {
+                if (!isSameInvoiceLineValue(fieldId, readInvoiceLineValue(oldRecord, fieldId, i), readInvoiceLineValue(newRecord, fieldId, i))) {
+                    throw error.create({
+                        name: 'ERR_FACTURA_LINEAS_BLOQUEADAS',
+                        message: `Línea ${i + 1}: esta factura proviene de una Orden de Venta y no se permite modificar la columna ${fieldId}.`,
+                        notifyOff: true
+                    });
+                }
+            }
+        }
+    };
 
     /**
      * Hides native conversion buttons exclusively on the Estimate record.
@@ -133,6 +275,15 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', './CM_Margin_System_Core
     const beforeLoad = (context) => {
         const newRecord = context.newRecord;
 
+        // General Invoice line lock first: independent of the margin injections and of any later form bypass.
+        if (context.type === context.UserEventType.CREATE || context.type === context.UserEventType.EDIT) {
+            try {
+                lockInvoiceItemColumns(context);
+            } catch (e) {
+                log.error({ title: 'Error en beforeLoad - Invoice line lock', details: e.message });
+            }
+        }
+
         // Only run on create or edit to initialize data
         if (context.type === context.UserEventType.CREATE || context.type === context.UserEventType.EDIT) {
             try {
@@ -192,6 +343,9 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', './CM_Margin_System_Core
         if (context.type !== context.UserEventType.CREATE && context.type !== context.UserEventType.EDIT) return;
 
         const newRecord = context.newRecord;
+
+        // General Invoice line lock guard: outside the try below so its error is not re-wrapped as ERR_SISTEMA_MARGENES.
+        assertInvoiceLinesUnchanged(context);
 
         try {
             // 1. Obtener variables de cabecera en memoria (Ajustar ID de campos)

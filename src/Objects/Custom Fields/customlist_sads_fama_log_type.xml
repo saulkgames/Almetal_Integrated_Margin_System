@@ -1,0 +1,24 @@
+<customlist scriptid="customlist_sads_fama_log_type">
+  <description></description>
+  <isinactive>F</isinactive>
+  <ismatrixoption>F</ismatrixoption>
+  <isordered>T</isordered>
+  <name>Fama - Tipo de Log</name>
+  <customvalues>
+    <customvalue scriptid="val_sads_fama_log_type_debug">
+      <abbreviation></abbreviation>
+      <isinactive>F</isinactive>
+      <value>Debug</value>
+    </customvalue>
+    <customvalue scriptid="val_sads_fama_log_type_error">
+      <abbreviation></abbreviation>
+      <isinactive>F</isinactive>
+      <value>Error</value>
+    </customvalue>
+    <customvalue scriptid="val_sads_fama_log_type_exito">
+      <abbreviation></abbreviation>
+      <isinactive>F</isinactive>
+      <value>Exito</value>
+    </customvalue>
+  </customvalues>
+</customlist>

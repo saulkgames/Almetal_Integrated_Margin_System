@@ -9,9 +9,8 @@
       "reasoningEffort": "high"
     },
     "build": {
-      "model": "opencode-go/GLM-5.3",
-      "variant": "low",
-      "reasoningEffort": "low"
+      "model": "opencode-go/gpt-6-luna",
+      "variant": "default"
     },
     "explore": {
       "model": "opencode-go/gemini-4-argon",

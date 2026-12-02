@@ -1,0 +1,39 @@
+<customlist scriptid="customlist_sads_fama_module_type">
+  <description></description>
+  <isinactive>F</isinactive>
+  <ismatrixoption>F</ismatrixoption>
+  <isordered>T</isordered>
+  <name>Fama - Tipo de Módulo</name>
+  <customvalues>
+    <customvalue scriptid="val_sads_fama_module_cancelacion">
+      <abbreviation></abbreviation>
+      <isinactive>F</isinactive>
+      <value>Módulo de Cancelación</value>
+    </customvalue>
+    <customvalue scriptid="val_sads_fama_module_factura_global">
+      <abbreviation></abbreviation>
+      <isinactive>F</isinactive>
+      <value>Módulo de Factura Global</value>
+    </customvalue>
+    <customvalue scriptid="val_sads_fama_module_cpago">
+      <abbreviation></abbreviation>
+      <isinactive>F</isinactive>
+      <value>Módulo de Complemento de Pago</value>
+    </customvalue>
+    <customvalue scriptid="val_sads_fama_module_carta_porte">
+      <abbreviation></abbreviation>
+      <isinactive>F</isinactive>
+      <value>Módulo de Complemento Carta Porte</value>
+    </customvalue>
+    <customvalue scriptid="val_sads_fama_module_plugin_connector">
+      <abbreviation></abbreviation>
+      <isinactive>F</isinactive>
+      <value>Módulo del PlugIn Connector</value>
+    </customvalue>
+    <customvalue scriptid="val_sads_fama_module_custom">
+      <abbreviation></abbreviation>
+      <isinactive>F</isinactive>
+      <value>Custom Module</value>
+    </customvalue>
+  </customvalues>
+</customlist>
