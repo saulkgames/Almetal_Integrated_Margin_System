@@ -25,8 +25,8 @@ Always-loaded context for AI agents. Keep it short. Full object catalog, math an
 ## 3. Context routing (read only what the task needs)
 | Task | Read | Also update |
 |---|---|---|
-| Discount math / hierarchy rule | `CM_Margin_System_Core.js` | Duplicated inline rule in `UE_Margin_System_Keeper.js` `beforeSubmit`; callers in `CS_Margin_System.js` (`validateLine`, `evaluateLineRules`, `processLineRecalculation`) |
-| Cutting surcharge tiers / minimum | `CM_Surcharge_System_Core.js` | `CS_Margin_System.js` `evaluateLineRules`; tier config injection in UE `beforeLoad` |
+| Discount math / hierarchy rule / line consistency | `CM_Margin_System_Core.js` | Duplicated inline hierarchy rule in `UE_Margin_System_Keeper.js` `beforeSubmit`; callers in `CS_Margin_System.js` (`validateLine`, `evaluateLineRules`, `processLineRecalculation`) and UE `beforeSubmit` (`isLineAmountConsistent`) |
+| Cutting surcharge tiers / minimum | `CM_Surcharge_System_Core.js` | `CS_Margin_System.js` `computeCutSurcharge` (used by `evaluateLineRules` and `processLineRecalculation`); tier config injection in UE `beforeLoad` |
 | UI behavior, price level forcing, dialogs | `CS_Margin_System.js` | — |
 | Save-time validation, field injection, transform carry-over, Estimate buttons | `UE_Margin_System_Keeper.js` | — |
 | Intercompany / subsidiary flow | `CM_Margin_System_Core.js#isSubsidiaryCustomer`, CS (`globalState.esSubsidiaria`, `postSourcing`), UE `beforeSubmit` | `src/Objects/Scripts/customscriptcs_margin_system.xml` (param `custscript_alm_price_lvl_subsidiaria`) |
@@ -43,10 +43,10 @@ Skip by default (large or historical): `.opencode/skills/**` (5 MB of generic Ne
 3. **CS `pageInit`**: aborts if required body fields are missing (`isFieldAvailable`); loads limits into `globalState`; calls `handleCustomerChange` if `entity` is set.
 4. **CS `handleCustomerChange`**: async lookup of customer limit, service-level record and `custentity_alm_check_intercompania`; sets `globalState.esSubsidiaria`; disables `custbody_freigth_service_terms` until resolved.
 5. **CS `postSourcing`** (`item`/`units`): subsidiary → force `price` = script param (default `6`) and stop. Otherwise toggle `custcol_drt_sobre_cargo`, force `price` = `1`, wait for `price` sourcing, `backupBasePrice()` (rate → `custcol_precio_sin_margen`), then `evaluateLineRules`.
-6. **CS `evaluateLineRules`**: base = `custcol_precio_sin_margen` (fallback `rate`); surcharge once per line; sets `price` = `-1`, `rate`, `amount`, `custcol_margen_aplicado`, `custcol_sang_monto_sobrecargo_apli`. Invalid → alert and clear discount.
-7. **CS `validateLine`**: blocks line if `core.validateMarginRule` fails (skipped when `isRecalculating` or subsidiary).
-8. **CS `handleTermsChange`**: stricter freight term + lines → confirm → `processLineRecalculation`; cancel → `setTimeout` rollback.
-9. **UE `beforeSubmit`** CREATE/EDIT: skips subsidiary customers; otherwise validates each non Group/Kit/EndGroup line with discount > 0. Error names: `ERR_CAPACIDAD_ARTICULO_EXCEDIDA`, `ERR_LIMITE_CLIENTE_EXCEDIDO`, `ERR_LIMITE_USUARIO_EXCEDIDO`, wrapper `ERR_SISTEMA_MARGENES`.
+6. **CS `evaluateLineRules`**: base = `custcol_precio_sin_margen` (fallback `rate`); surcharge once per line via `computeCutSurcharge`; sets `price` = `-1`, `rate`, `amount`, `custcol_margen_aplicado`, `custcol_sang_monto_sobrecargo_apli`. Invalid → alert and clear discount.
+7. **CS `validateLine`**: skipped when `isRecalculating`, `isLoadingCustomer`, or `Group`/`Kit`/`EndGroup`. Blocks any priced line (including subsidiary and 0% discount) if `core.isLineAmountConsistent` fails; then blocks non-subsidiary lines with discount > 0 if `core.validateMarginRule` fails.
+8. **CS `handleTermsChange`**: stricter freight term + lines → confirm → `processLineRecalculation` (recomputes `rate`, `amount` and surcharge via `computeCutSurcharge`); cancel → `setTimeout` rollback.
+9. **UE `beforeSubmit`** CREATE/EDIT: on every non `Group`/`Kit`/`EndGroup` line (including subsidiary customers), validates `core.isLineAmountConsistent` (`ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`); then for non-subsidiary lines with discount > 0 validates the hierarchy (`ERR_CAPACIDAD_ARTICULO_EXCEDIDA`, `ERR_LIMITE_CLIENTE_EXCEDIDO`, `ERR_LIMITE_USUARIO_EXCEDIDO`), wrapper `ERR_SISTEMA_MARGENES`.
 
 ## 5. Invariants and unit conventions
 - `getValue` on PERCENT fields and `parseFloat(lookupFields(...))` both yield `0–100` (e.g. `15`). Callers divide by 100 before calling the core.
@@ -55,6 +55,7 @@ Skip by default (large or historical): `.opencode/skills/**` (5 MB of generic Ne
 - `margenAplicado <= 0` throws `MATH_DIV_BY_ZERO_PREVENTION` (uncaught in CS `fieldChanged`/`validateLine`).
 - Price levels: `1` = Base, `-1` = Custom (set by margin logic), `6` = SUBSIDIARIAS (param default).
 - Surcharge is a single fee per line: `amount = finalPrice * qty + surcharge`; `rate = amount / qty` (2 decimals).
+- Line-amount consistency (`core.isLineAmountConsistent`): `|amount - rate * quantity| <= max(0.01, 0.01 * quantity)` on all priced lines (CS `validateLine` and UE `beforeSubmit`, including subsidiary and 0%-discount lines).
 - `globalState.isRecalculating = true` must wrap any automated line reset to avoid `validateLine` blocking.
 - Freight list values: `1` = HOY, `2` = SIN ENVIO, `3` = 3 DIAS.
 - Log prefixes for searching: `[CM_DEBUG]`, `[CM_WARN]`, `[CM_ERROR]`.
@@ -77,7 +78,6 @@ Skip by default (large or historical): `.opencode/skills/**` (5 MB of generic Ne
 | K1 | UE rules B/C compare a decimal discount (`0.15`) against `0–100` limits (`15`); they only block when the limit is `0`. CS enforces correctly. | `UE_Margin_System_Keeper.js` `beforeSubmit` |
 | K2 | Switching an existing transaction to a subsidiary customer does not re-price existing lines (plan TC-03). | `CS_Margin_System.js` `handleCustomerChange` |
 | K3 | Lines with `custcol_margen_estandar = 0` and any discount or surcharge throw `MATH_DIV_BY_ZERO_PREVENTION`. | `CM_Margin_System_Core.js` |
-| K4 | `processLineRecalculation` ignores the cutting surcharge and does not set `amount`. | `CS_Margin_System.js` |
 | K5 | Surcharge tiers use `||` fallbacks, so a configured `0` becomes the default (0.20/0.15/0.10/0.05). | `CM_Surcharge_System_Core.js` |
 
 ## 8. Commands

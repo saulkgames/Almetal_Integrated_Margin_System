@@ -26,7 +26,8 @@ Agent rules and task routing: see `AGENTS.md`. This file is the detailed referen
 ├── Margin_System_Diagnostic_Report.md# 2026-11-24 diagnosis: legacy CS overwrote rate on line commit
 ├── planes/                           # Approved implementation plans (historical)
 │   ├── 2026-11-24_soporte_intercompania_plan_v2.md
-│   └── 2026-11-24_soporte_intercompania_prompt_v1.md
+│   ├── 2026-11-24_soporte_intercompania_prompt_v1.md
+│   └── 2026-12-01_rate_amount_consistency_slice_1..3_of_3.md
 ├── .opencode/                        # OpenCode config: commands/, skills/ (generic NetSuite references, ~5 MB)
 ├── opencode.json                     # OpenCode models and bash permissions
 ├── project.json                      # defaultAuthId = Almetal-PR-Saul
@@ -39,7 +40,7 @@ Agent rules and task routing: see `AGENTS.md`. This file is the detailed referen
     │   └── sistema_margenes/
     │       ├── UE_Margin_System_Keeper.js   # User Event: injection, carry-over, buttons, save validation
     │       ├── CS_Margin_System.js          # Client Script: UI controller
-    │       ├── CM_Margin_System_Core.js     # Pure margin math + subsidiary detection
+    │       ├── CM_Margin_System_Core.js     # Pure margin math, line-amount consistency + subsidiary detection
     │       ├── CM_Surcharge_System_Core.js  # Pure cutting-surcharge math
     │       └── *.md                         # Early release notes (stale IDs; historical only)
     └── Objects/
@@ -81,13 +82,16 @@ Applies when all are true: `custcol_drt_sobre_cargo` = T, `custcol_sang_item_sol
 ### 2.4 Intercompany (subsidiary customers)
 If the customer has `custentity_alm_check_intercompania` = T:
 - CS forces `price` to the script parameter `custscript_alm_price_lvl_subsidiaria` (default `6`, "SUBSIDIARIAS").
-- No discount, no surcharge, no `validateLine` block, no `beforeSubmit` hierarchy validation.
+- No discount, no surcharge, no margin-hierarchy validation in `validateLine` or `beforeSubmit` (line-amount consistency §2.6 still applies).
 
 ### 2.5 Estimate conversion buttons (VIEW mode, estimate only)
 | Term | Removed buttons |
 |---|---|
 | `2` SIN ENVIO | `createsalesord` |
 | `1` HOY, `3` 3 DIAS | `createcashsale`, `createinvoice` |
+
+### 2.6 Line-amount consistency (`rate` × `quantity` = `amount`)
+Every non-`Group`/`Kit`/`EndGroup` line — including subsidiary and 0%-discount lines — must satisfy `|amount - rate * quantity| <= max(0.01, 0.01 * quantity)`. Enforced in CS `validateLine` (blocks line commit with alert) and in UE `beforeSubmit` (throws `ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`).
 
 ---
 
@@ -113,13 +117,15 @@ factor: ratio < 0.20 -> rango1 (default 0.20)
 surcharge = precioBase * factor; if 0 < surcharge < 15 then surcharge = 15 (MXN)
 ```
 
-### 3.3 Line totals (`CS_Margin_System.evaluateLineRules`)
+### 3.3 Line totals (`CS_Margin_System.evaluateLineRules`, `processLineRecalculation`) and consistency (`CM_Margin_System_Core.isLineAmountConsistent`)
 ```text
-amount = round2( precioFinal * quantity + surcharge )   # surcharge charged once per line
-rate   = round2( amount / quantity )
-price  = -1 (Custom)
+amount    = round2( precioFinal * quantity + surcharge )   # surcharge charged once per line (via computeCutSurcharge)
+rate      = round2( amount / quantity )
+price     = -1 (Custom)
+tolerance = max(0.01, 0.01 * quantity)
+consistent iff |amount - rate * quantity| <= tolerance
 ```
-If discount and surcharge are both `0` and the line is Custom, the line returns to `price = 1`, `rate = custcol_precio_sin_margen`.
+If discount and surcharge are both `0` and the line is Custom, `evaluateLineRules` returns the line to `price = 1`, `rate = custcol_precio_sin_margen`.
 
 ### 3.4 Unit conventions
 | Value | Scale at read time |
@@ -141,14 +147,14 @@ Imports: `N/search`, `N/runtime`, `N/error`, `N/record`, `./CM_Margin_System_Cor
 | `beforeLoad` | CREATE | Injects user limit and surcharge JSON; calls `carryOverMarginState` | 2 lookups + 1 lookup + 1 `record.load` |
 | `carryOverMarginState` | CREATE with `createdfrom` of type `estimate`/`salesorder` | Copies header `custbody_cust_serv_lvl`, `custbody_curr_cust_discount_limit`, `custbody_customer_level_service_rec`, `custbody_freigth_service_terms` and line `custcol_precio_sin_margen`, `custcol_mergn_desc_solicitado`, `custcol_margen_aplicado`, `custcol_sang_monto_sobrecargo_apli`, `custcol_drt_sobre_cargo` by line index | included above |
 | `hideEstimateOnlyButtons` | VIEW, estimate only | §2.5 | 0 |
-| `beforeSubmit` | CREATE / EDIT | Customer lookup (limit + intercompany flag); skip if subsidiary; inline hierarchy validation per line | 1 lookup |
+| `beforeSubmit` | CREATE / EDIT | Customer lookup (limit + intercompany flag); validates `core.isLineAmountConsistent` per priced line (subsidiary included); skips margin hierarchy if subsidiary, otherwise inline hierarchy validation per line | 1 lookup |
 
-Errors thrown: `ERR_CAPACIDAD_ARTICULO_EXCEDIDA`, `ERR_LIMITE_CLIENTE_EXCEDIDO`, `ERR_LIMITE_USUARIO_EXCEDIDO`; any other exception is wrapped as `ERR_SISTEMA_MARGENES`.
+Errors thrown: `ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`, `ERR_CAPACIDAD_ARTICULO_EXCEDIDA`, `ERR_LIMITE_CLIENTE_EXCEDIDO`, `ERR_LIMITE_USUARIO_EXCEDIDO`; any other exception is wrapped as `ERR_SISTEMA_MARGENES`.
 
 ### 4.2 `CS_Margin_System.js` — Client Script 2.1
 Imports: `N/ui/dialog`, `N/search`, `N/runtime`, `./CM_Margin_System_Core`, `./CM_Surcharge_System_Core`. Entry points: `pageInit`, `fieldChanged`, `postSourcing`, `validateLine` (no `saveRecord`).
 
-`globalState`: `limiteCliente`, `limiteUsuario`, `reduccionServicioActual`, `nivelesEnvio {noEnvio, envioHoy, envioDias}`, `isRecalculating`, `terminoEntregaAnterior`, `configSobrecargos`, `esSubsidiaria`.
+`globalState`: `limiteCliente`, `limiteUsuario`, `reduccionServicioActual`, `nivelesEnvio {noEnvio, envioHoy, envioDias}`, `isRecalculating`, `terminoEntregaAnterior`, `configSobrecargos`, `esSubsidiaria`, `isLoadingCustomer`.
 
 | Function | Trigger | Behavior |
 |---|---|---|
@@ -159,15 +165,16 @@ Imports: `N/ui/dialog`, `N/search`, `N/runtime`, `./CM_Margin_System_Core`, `./C
 | `postSourcing` | line `item` / `units` | Subsidiary: force price level param. Else: toggle surcharge flag, force `price = 1` (or backup + evaluate if already `1`) |
 | `postSourcing` | line `price` = `1` | `backupBasePrice` then `evaluateLineRules` |
 | `backupBasePrice` | helper | Clears discount and applied margin; `rate` → `custcol_precio_sin_margen` |
-| `validateLine` | line commit | Blocks when `validateMarginRule` fails |
+| `validateLine` | line commit | Blocks when `isLineAmountConsistent` fails (all priced lines) or when `validateMarginRule` fails (non-subsidiary with discount > 0) |
 | `handleCustomerChange` | helper | Promise chain: customer → service-level record; sets `custbody_curr_cust_discount_limit`, `custbody_customer_level_service_rec`, `globalState` |
 | `handleTermsChange` | helper | §2.2 |
-| `processLineRecalculation` | helper | Caps discount, recomputes `rate` and `custcol_margen_aplicado`, `commitLine` |
+| `computeCutSurcharge` | helper | Single-source cutting surcharge evaluation for the selected line; used by `evaluateLineRules` and `processLineRecalculation` |
+| `processLineRecalculation` | helper | Caps discount, recomputes surcharge (`computeCutSurcharge`), `amount`, `rate`, `custcol_margen_aplicado`, `custcol_sang_monto_sobrecargo_apli`, `commitLine` |
 | `evaluateLineRules` | helper | §3.3 |
 | `getSubsidiaryPriceLevel` | helper | Reads `custscript_alm_price_lvl_subsidiaria`, default `6` |
 
 ### 4.3 `CM_Margin_System_Core.js` — Custom Module 2.1
-Imports: `N/error`, `N/log`. Exports `validateMarginRule(params)` and `isSubsidiaryCustomer(customerData)` (truthy `custentity_alm_check_intercompania`). 0 governance.
+Imports: `N/error`, `N/log`. Exports `validateMarginRule(params)`, `isSubsidiaryCustomer(customerData)` (truthy `custentity_alm_check_intercompania`), and `isLineAmountConsistent({ rate, amount, quantity })`. 0 governance.
 
 ### 4.4 `CM_Surcharge_System_Core.js` — Custom Module 2.1
 No imports. Exports `calculateSurcharge(params)`. 0 governance.
@@ -274,7 +281,6 @@ suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/CS_Margin_System.
 | K1 | Rules B/C in `beforeSubmit` compare a decimal discount with `0–100` limits; they only block when the limit is `0`. | `UE_Margin_System_Keeper.js` |
 | K2 | Changing to a subsidiary customer does not re-price existing lines. | `CS_Margin_System.js` `handleCustomerChange` |
 | K3 | `custcol_margen_estandar = 0` with a discount or surcharge throws `MATH_DIV_BY_ZERO_PREVENTION`. | `CM_Margin_System_Core.js` |
-| K4 | `processLineRecalculation` ignores the surcharge and does not set `amount`. | `CS_Margin_System.js` |
 | K5 | Configured tier `0` falls back to the default factor. | `CM_Surcharge_System_Core.js` |
 
 ### 8.2 History
@@ -284,5 +290,5 @@ suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/CS_Margin_System.
 | 2026-11-24 | Intercompany support (`custentity_alm_check_intercompania`, price level param) — `planes/2026-11-24_soporte_intercompania_plan_v2.md` |
 | 2026-11-24 | Legacy partner deployments deactivated, later deleted, in production to fix Aceros de Guasave line-commit revert — `Margin_System_Diagnostic_Report.md` |
 | 2026-11-28 | Legacy deployment block removed from `customscript_drt_ci_costo_venta_cs.xml`; `node_modules/` added to `.gitignore` |
-| 2026-12-01 | Client-side rate/amount consistency guard in CS `validateLine` via `core.isLineAmountConsistent` (slice 1/3, commit 2829053) |
 | 2026-12-01 | `project:validate` green again (95/95): 8 `<audsubsidiary>` `[ACCOUNT_SPECIFIC_VALUE]` placeholders cleared; legacy script record XML removed from the project (record untouched in the account); docs aligned to auth `Almetal-PR-Saul` |
+| 2026-12-01 | Rate/amount line consistency validation + K4 fix across 3 slices: (1/3 `2829053`) `core.isLineAmountConsistent` + CS `validateLine` guard; (2/3 `efc47f4`) `computeCutSurcharge` helper and `processLineRecalculation` setting `amount` + surcharge (closes K4); (3/3 `952aec8`) UE `beforeSubmit` guard (`ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`, covers subsidiary lines) — `planes/2026-12-01_rate_amount_consistency_slice_1..3_of_3.md` |
