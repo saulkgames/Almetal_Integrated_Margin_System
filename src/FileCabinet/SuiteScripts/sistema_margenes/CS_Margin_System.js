@@ -10,8 +10,8 @@
  * @RiotID - ares98
  */
 
-define(['N/ui/dialog', 'N/search', 'N/runtime', './CM_Margin_System_Core', './CM_Surcharge_System_Core'],
-    (dialog, search, runtime, core, surchargeCore) => {
+define(['N/ui/dialog', 'N/search', 'N/runtime', './CM_Margin_System_Core', './CM_Surcharge_System_Core', './CM_Nonzero_Sale_Rules'],
+    (dialog, search, runtime, core, surchargeCore, nonzeroRules) => {
 
         // Estado global para cachear límites y controlar el flujo de la UI
         const globalState = {
@@ -409,6 +409,43 @@ define(['N/ui/dialog', 'N/search', 'N/runtime', './CM_Margin_System_Core', './CM
 
             notifyInvoiceLineLocked('Esta factura proviene de una Orden de Venta. No se permite insertar ni eliminar líneas de artículos.');
             return false;
+        };
+
+        /**
+         * Nonzero-sale warning (Slice 5.2, RN-03): before submit, on every form (normal and special; it never calls
+         * isSpecialForm), alert and cancel the save when a committed sellable line has `rate` or `amount` at 0.00.
+         * Lines only: header totals can be recalculated after the line commit, so the `subtotal`/`total` check stays
+         * in the User Event (assertNonzeroSale), which remains the authority. Fails open (returns true) on any error.
+         */
+        const saveRecord = (context) => {
+            const rec = context.currentRecord;
+            try {
+                if (!nonzeroRules.isSupportedRecordType(rec.type)) return true;
+
+                const lineCount = rec.getLineCount({ sublistId: 'item' });
+                const lines = [];
+                for (let i = 0; i < lineCount; i++) {
+                    lines.push({
+                        line: i + 1,
+                        itemType: rec.getSublistValue({ sublistId: 'item', fieldId: 'itemtype', line: i }),
+                        rate: rec.getSublistValue({ sublistId: 'item', fieldId: 'rate', line: i }),
+                        amount: rec.getSublistValue({ sublistId: 'item', fieldId: 'amount', line: i })
+                    });
+                }
+
+                const zeroLines = nonzeroRules.findZeroValueLines(lines);
+                console.log(`[CM_DEBUG] saveRecord: recordType=${rec.type} | lineas=${lineCount} | lineasEnCero=${JSON.stringify(zeroLines)}`);
+                if (!zeroLines.length) return true;
+
+                dialog.alert({
+                    title: 'Venta en 0.00 no permitida',
+                    message: nonzeroRules.buildZeroSaleMessage({ lines: zeroLines })
+                });
+                return false;
+            } catch (e) {
+                console.error('[CM_ERROR] saveRecord: no se pudo revisar montos en cero; el servidor valida al guardar:', e);
+                return true;
+            }
         };
 
         const validateInsert = (context) => blockInvoiceLineChange(context);
@@ -819,6 +856,7 @@ define(['N/ui/dialog', 'N/search', 'N/runtime', './CM_Margin_System_Core', './CM
             postSourcing,
             validateLine,
             validateInsert,
-            validateDelete
+            validateDelete,
+            saveRecord
         };
     });
