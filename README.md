@@ -2,7 +2,7 @@
 
 NetSuite SuiteCloud Development Framework (SDF) project that controls margin discounts, cutting surcharges and intercompany pricing on sales transactions (`estimate`, `salesorder`, `invoice`, `cashsale`), and locks the item lines of Invoices created from a Sales Order (UI only, §2.7).
 
-In progress: the Special Quotations System (special Estimate, Sales Order and Invoice forms with approval flow), delivered in 9 slices under `planes/Cotizaciones_especiales/`. Slice 2 (Invoice item-line lock) is implemented; slices 3–9 are planned and not in the code yet.
+In progress: the Special Quotations System (special Estimate, Sales Order and Invoice forms with approval flow), delivered in 9 slices under `planes/Cotizaciones_especiales/`. Slices 2 (Invoice item-line lock), 3 (margin bypass on special forms) and 4 (Custom/zero starting price, §2.9; deployed and account-tested) are implemented; slices 5–9 are not in the code yet.
 
 Agent rules and task routing: see `AGENTS.md`. This file is the detailed reference; read only the section you need.
 
@@ -47,6 +47,7 @@ Agent rules and task routing: see `AGENTS.md`. This file is the detailed referen
     │       ├── CS_Margin_System.js          # Client Script: UI controller, Invoice row-button blocks
     │       ├── CM_Margin_System_Core.js     # Pure margin math, line-amount consistency + subsidiary detection
     │       ├── CM_Surcharge_System_Core.js  # Pure cutting-surcharge math
+    │       ├── Sistema_cotizaciones_especiales/  # Special Quotations (entrypoints/, domain/); Slice 4 line pricing
     │       └── *.md                         # Early release notes (stale IDs; historical only)
     └── Objects/
         ├── Custom Fields/{Custbody,Custcol,Custentity,Custitem}/   # Fields owned by this project
@@ -142,6 +143,21 @@ Account test results (requester, 2026-12-02):
 | Subsidiary customer on form 384 | Passed: CS alert and save error |
 
 Not tested in the account: Sales Order 386, Invoice 385, Cash Sale, Estimate CREATE save, and the Invoice line lock on special forms.
+
+### 2.9 Special Quotations: Custom/zero starting price for entered lines (Slice 4)
+On the special Estimate (`384`) and Sales Order (`386`), when the seller picks or changes the item of a line, the line starts at `price = -1` (Custom) and `rate = 0`; the rate stays editable. Implemented in a separate Client Script (`customscript_cs_special_est_pricing`, §4.7), not in the margin Client Script, so a failure never affects normal forms.
+
+- Trigger: client `postSourcing` with `fieldId = 'item'` only. A `units` change does not reset the line.
+- Lines inherited through a transform are not sourced client-side and keep their values (to be confirmed in the account).
+- After `rate = 0`, `amount`, `grossamt` and `tax1amt` are set to `0` explicitly only when NetSuite did not recalculate them (logged as `[CM_DEBUG] SE postSourcing: <field>=... no se recalculó a 0`).
+- Skipped item types (`itemtype`): `Group`, `EndGroup`, `Description`, `Subtotal`, `Discount`, `Markup`, `Payment` (values to be confirmed in the console).
+- Limitation: components that the server inserts for a Group item are not sourced client-side and keep their list price.
+- Fails open: on error the line keeps the sourced price (`[CM_ERROR] SE postSourcing`). When the form is not special, the script exits without any console trace.
+- Script order: NetSuite runs only the first 10 record-level client scripts per record type (standard platform limit, not verified in this account). In the account test the script did not run on the Sales Order until it was moved up in Customization > Scripting > Scripted Records > Sales Order. If client scripts are added or reordered, the line stops starting at zero without an error.
+- Saving zero values is still allowed until Slice 5 (nonzero save validation). Slice 4 is deployed (requester, 2026-12-02), so this gap is live until Slice 5 is deployed.
+- Not covered: Invoice `385` (Insert is blocked by §2.7), Cash Sale, normal forms.
+
+Account test results (requester, 2026-12-02): all Slice 4 cases passed (Estimate 384 new line and item change, Estimate 384 → Sales Order 386 transform keeps inherited lines, manual line on Sales Order 386 after moving the script up in Scripted Records, normal form 108 unchanged, Group item behavior as documented). Individual console values were not reported.
 
 ---
 
@@ -246,6 +262,14 @@ Path: `src/FileCabinet/SuiteScripts/Facturama_Integration/lib/sads_fama_logger.j
 
 `Facturama_Integration` is outside the current `sistema_margenes/*` File Cabinet deploy path. Add/verify an explicit deploy path for this module before relying on it in account deployments. The `Módulo de Cotizaciones Especiales` category is planned but is not yet present in the local list or Logger allowlist.
 
+### 4.7 Special Quotations line pricing (Slice 4) — `Sistema_cotizaciones_especiales/`
+| File | Type | Role |
+|---|---|---|
+| `entrypoints/CS_Special_Estimates_Line_Pricing.js` | Client Script 2.1, entry point `postSourcing` only | Special-form guard (`core.isSpecialQuotationForm`), then `price = -1`, `rate = 0`, derived totals to `0` if still nonzero (§2.9) |
+| `domain/SE_Line_Pricing_Rules.js` | Custom Module 2.1, no `N/*` | `shouldInitializeLine`, `isNonZeroAmount`, constants `CUSTOM_PRICE_LEVEL`, `INITIAL_RATE`, `SUPPORTED_RECORD_TYPES`, `EXCLUDED_ITEM_TYPES` |
+
+Imports `../../CM_Margin_System_Core` (read-only reuse). 0 governance.
+
 ### 4.6 `drt_ci_costo_venta_cs.js` — legacy Client Script 2.x (third party)
 Imports `N/runtime`, `N/search`, `N/ui/message`, `N/ui/dialog`. Entry points `validateLine`, `fieldChanged`, `postSourcing`. Uses `custcol_drt_rate_backup`, `custcol_drt_rate_block`, `custcol_pfpdescuento_`, `custcol_drt_descuento_maximo_art`, `custentity_drt_descuento_maxio`, `custentity_drt_modificacion_importe`. Contains 3 `debugger;` statements. Conflicted with the margin system (see `Margin_System_Diagnostic_Report.md`); its deployments were deleted in production. The script record XML was removed from the project (2026-12); the file stays in the repo, out of deploy scope.
 
@@ -258,6 +282,7 @@ Imports `N/runtime`, `N/search`, `N/ui/message`, `N/ui/dialog`. Entry points `va
 |---|---|---|---|
 | `customscriptue_margin_system_keeper` | usereventscript | `customdeploy_ue_margyn_system_keeper` (ESTIMATE), `_so`, `_inv`, `_cs` | `runasrole=ADMINISTRATOR`, `allroles=T`; the `_inv` deployment also applies the general UI-only Invoice item-line lock (§2.7) |
 | `customscriptcs_margin_system` | clientscript | `customdeploy_cs_margyn_system` (ESTIMATE), `_so`, `_inv`, `_cs` | Param `custscript_alm_price_lvl_subsidiaria` (INTEGER, COMPANY, default `6`) |
+| `customscript_cs_special_est_pricing` | clientscript | `customdeploy_cs_se_pricing_est` (ESTIMATE), `customdeploy_cs_se_pricing_so` (SALESORDER) | Slice 4 (§2.9); execution context `USERINTERFACE`; acts only on forms 384/386; must stay within the first 10 client scripts in Scripted Records |
 | `customscript_drt_ci_costo_venta_cs` | clientscript (legacy) | None (former `customdeploy_drt_ci_costo_venta_cs`, `_in_cs`, `_cs_cs`, `_es_cs` deleted) | Script record XML removed from the project (2026-12); the record remains in the account. Its `.js` stays in the repo, out of deploy scope |
 
 ### 5.2 Custom records and lists
@@ -377,3 +402,4 @@ suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/CS_Margin_System.
 | 2026-12-01 | Special Quotations System plan v3 and 9-slice index; Slice 2 detailed plan — `planes/Cotizaciones_especiales/` |
 | 2026-12-02 | Special Quotations slice 2/9: general Invoice item-line lock for Sales-Order-created Invoices (UE `beforeLoad` `DISABLED` columns + hidden flag, UE `beforeSubmit` `assertInvoiceLinesUnchanged`, CS Insert/Remove/Copy Previous blocks); opens K6 — §2.7, `planes/Cotizaciones_especiales/2026-12-01_sales_invoice_line_lock_slice_plan.md` |
 | 2026-12-02 | Special Quotations slice 3/9: margin system bypass on special forms 384/385/386 by `customform` (CS early returns; UE `beforeLoad`/`beforeSubmit` guards after the Invoice lock; VIEW fallbacks: script-written flag `custbody_sads_is_special_frm`, default unchecked, and `customform` lookup); special Estimate VIEW keeps only `createsalesord`; subsidiary customers blocked (`ERR_COTIZACION_ESPECIAL_SUBSIDIARIA`); closes K6 on special forms; account-tested on Estimate 384 and normal form 108 (lookup fallback, 386 and 385 not tested) — §2.8 |
+| 2026-12-02 | Special Quotations slice 4/9: new Client Script `customscript_cs_special_est_pricing` (Estimate, Sales Order) sets Custom price level and rate `0` when the seller picks an item on forms 384/386; pure rules in `Sistema_cotizaciones_especiales/domain/`; deployed and account-tested (Sales Order case passed after moving the script up in Scripted Records); zero-value saves stay possible until Slice 5 — §2.9, §4.7 |
