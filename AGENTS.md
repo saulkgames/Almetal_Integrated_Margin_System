@@ -39,7 +39,7 @@ Always-loaded context for AI agents. Keep it short. Full object catalog, math an
 | Legacy conflict analysis | `Margin_System_Diagnostic_Report.md`, `drt_ci_costo_venta_cs.js` | — |
 | Special-form margin bypass (forms 384/385/386) | `CM_Margin_System_Core.js#isSpecialQuotationForm`, then `UE_Margin_System_Keeper.js` (`resolveSpecialForm`, `syncSpecialFlag`, `assertSpecialFormCustomerAllowed`, `hideSpecialEstimateButtons`) and `CS_Margin_System.js` (`isSpecialForm`, `verifySpecialFormCustomer`) | README §2.8; every new margin entry point needs the guard |
 | Special-form Custom/zero line start (Slice 4) | `Sistema_cotizaciones_especiales/entrypoints/CS_Special_Estimates_Line_Pricing.js`, `domain/SE_Line_Pricing_Rules.js`, `src/Objects/Scripts/customscript_cs_special_est_pricing.xml` | README §2.9, §4.7 |
-| Special Quotations slices (next: Slice 5 nonzero save validation) | `planes/Cotizaciones_especiales/2026-12-01_special_quotes_slices.md`, then `..._plan_v3.md` | README §2.7, §2.8, §8.2; this file when behavior changes |
+| Special Quotations slices (next: Slice 5.1 horizontal nonzero-sale check in UE `beforeSubmit`; Slice 5 redefined as a rule for every form, see slice plan) | `planes/Cotizaciones_especiales/2026-12-01_special_quotes_slices.md`, then `..._plan_v3.md` | README §2.7, §2.8, §8.2; this file when behavior changes |
 
 Skip by default (large or historical): `.opencode/skills/**` (5 MB of generic NetSuite references; open a single reference file only when needed), `planes/**` except `planes/Cotizaciones_especiales/` (the rest are approved historical plans), `sistema_margenes/*.md` (stale release notes, wrong IDs), `src/manifest.xml`, `src/Objects/Terceros/**`.
 
