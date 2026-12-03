@@ -110,5 +110,59 @@ define(['N/error', 'N/log'], (error, log) => {
         return Math.abs(amount - expected) <= tolerance;
     };
 
-    return { validateMarginRule, isSubsidiaryCustomer, isLineAmountConsistent };
+    /**
+     * Special Quotations forms (Slice 3): custom form internal ids by transaction type.
+     * Ids were supplied by the requester and are not verified against the live account.
+     * Cash Sale has no special form. Single source of truth for UE and CS.
+     */
+    const SPECIAL_QUOTATION_FORMS = Object.freeze({
+        estimate: '384',
+        salesorder: '386',
+        invoice: '385'
+    });
+
+    /**
+     * Script-written marker (default unchecked). Only the User Event `beforeSubmit` writes it, from `customform`.
+     * It is read only where `customform` is not readable (User Event `beforeLoad` VIEW). Never the primary signal.
+     */
+    const SPECIAL_FORM_FLAG_FIELD = 'custbody_sads_is_special_frm';
+
+    /**
+     * Special form id registered for a record type, or null when the type has none (e.g. Cash Sale).
+     * @param {string} recordType
+     * @returns {string|null}
+     */
+    const getSpecialQuotationFormId = (recordType) =>
+        Object.prototype.hasOwnProperty.call(SPECIAL_QUOTATION_FORMS, recordType)
+            ? SPECIAL_QUOTATION_FORMS[recordType]
+            : null;
+
+    /**
+     * Normalizes a `customform` value: string, number, or the `lookupFields` select shape `[{ value, text }]`.
+     * @param {*} formId
+     * @returns {string} Empty string when there is no value.
+     */
+    const normalizeFormId = (formId) => {
+        let value = formId;
+        if (Array.isArray(value)) value = value.length ? value[0] && value[0].value : '';
+        if (value === null || value === undefined) return '';
+        return String(value);
+    };
+
+    /**
+     * True when `customform` is the special form registered for the record type (Slice 3 signal).
+     * @param {Object} params
+     * @param {string} params.recordType - `estimate`, `salesorder`, `invoice`, ... (Cash Sale is never special).
+     * @param {string|number|Array} params.formId - Value of `customform` (record value or lookup result).
+     * @returns {boolean}
+     */
+    const isSpecialQuotationForm = ({ recordType, formId } = {}) => {
+        const expected = getSpecialQuotationFormId(recordType);
+        if (expected === null) return false;
+        const normalized = normalizeFormId(formId);
+        return normalized !== '' && normalized === expected;
+    };
+
+    return { validateMarginRule, isSubsidiaryCustomer, isLineAmountConsistent,
+        isSpecialQuotationForm, getSpecialQuotationFormId, normalizeFormId, SPECIAL_FORM_FLAG_FIELD };
 });

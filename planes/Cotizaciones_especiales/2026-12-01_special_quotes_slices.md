@@ -11,6 +11,7 @@
 
 - Revision 1: initial five-slice plan.
 - Revision 2: added the separate general Invoice line-lock requirement; clarified that Invoice posting on save is expected and approval of its source Sales Order is sufficient; split pricing initialization, nonzero validation, and transformation preservation; recorded the locally available Logger dependency and TOTP documents generated outside this repository.
+- Revision 3 (2026-12-02): Slice 3 detection by `customform` (verified readable in the Client Script on Create); the flag `custbody_sads_is_special_frm` is script-written (default unchecked) and read only in UE `beforeLoad` VIEW, with a `lookupFields` fallback; a checked default was rejected because it applied to every transaction. Added the subsidiary-customer block on special forms (requester rule).
 - Approval: requester approved v3 and this slice order on 2026-12-01; requester will implement the slices independently.
 
 ## Delivery rule
@@ -65,7 +66,8 @@ Implement one slice at a time. Close each slice with verification against its ac
 
 ### Tasks
 - Out of scope for this slice (record for Slice 6): the margin Client Script can still re-price lines of a locked Invoice on normal forms (convertLinesForCustomerType for subsidiary customers, processLineRecalculation on freight-term change). Slice 3 bypass covers only the three special forms. Para resolver esto editare MANUALMENTE el formulario de facrturas para que el campo Terminos de Entrega no pueda ser editado.
-- Identify special forms by the verified `customform` IDs.
+- Identify special forms by `customform` (CS verified on Create). UE `beforeLoad` VIEW falls back to the script-written flag `custbody_sads_is_special_frm` (default unchecked, set by `beforeSubmit`) and to a `customform` lookup.
+- Reject subsidiary customers (`custentity_alm_check_intercompania`) on special forms: UE `beforeSubmit` authority, CS early alert.
 - Make the current margin Client Script return before its calculations/validations on those forms.
 - Ensure the Invoice item-line lock from Slice 2 runs before any special-form bypass.
 - Make the current margin User Event skip margin injections, carry-over, and margin validation on those forms.
@@ -79,6 +81,7 @@ Implement one slice at a time. Close each slice with verification against its ac
 - A special Estimate shows only the native Sales Order conversion button for freight terms `1`, `2`, and `3`.
 - Existing forms preserve current behavior.
 - Cash Sale is unchanged.
+- A subsidiary customer cannot be saved on a special form.
 
 ## Slice 4 — Temporary zero pricing for manually added lines
 

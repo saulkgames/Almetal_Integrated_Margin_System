@@ -47,11 +47,83 @@ define(['N/ui/dialog', 'N/search', 'N/runtime', './CM_Margin_System_Core', './CM
         };
 
         /**
+         * True on Special Quotations forms (Slice 3): `customform` equals the registered special form for the record
+         * type (verified readable in the client on Create). The margin system must not calculate, validate or
+         * re-price there. Read on every entry point. Fails open (normal behavior) when the form cannot be read.
+         * The Invoice line lock (validateInsert/validateDelete, installCopyPreviousBlock) never calls this guard.
+         */
+        let isSpecialFormReadWarned = false;
+        const isSpecialForm = (rec) => {
+            try {
+                return core.isSpecialQuotationForm({ recordType: rec.type, formId: rec.getValue({ fieldId: 'customform' }) });
+            } catch (e) {
+                if (!isSpecialFormReadWarned) {
+                    isSpecialFormReadWarned = true;
+                    console.warn('[CM_WARN] isSpecialForm: no se pudo leer customform; se trata como formulario normal:', e);
+                }
+                return false;
+            }
+        };
+
+        /** Logs the bypass once per entry point (fieldChanged, postSourcing and validateLine fire many times). */
+        const loggedBypassEntryPoints = {};
+        const logSpecialFormBypass = (entryPoint) => {
+            if (loggedBypassEntryPoints[entryPoint]) return;
+            loggedBypassEntryPoints[entryPoint] = true;
+            console.log(`[CM_DEBUG] Formulario especial: ${entryPoint} omitido (se registra una vez por punto de entrada).`);
+        };
+
+        /**
+         * Special Quotations are for external customers only. Early warning in the UI; the User Event
+         * `beforeSubmit` remains the authority (ERR_COTIZACION_ESPECIAL_SUBSIDIARIA).
+         * @param {Object} rec - Current record (client-side).
+         * @param {boolean} clearOnBlocked - When true, the customer is cleared after the alert (user just picked it).
+         */
+        const verifySpecialFormCustomer = (rec, clearOnBlocked) => {
+            const customerId = rec.getValue({ fieldId: 'entity' });
+            if (!customerId) return;
+
+            search.lookupFields.promise({
+                type: search.Type.CUSTOMER,
+                id: customerId,
+                columns: ['custentity_alm_check_intercompania']
+            }).then((customerData) => {
+                // Ignore a stale answer if the user already picked another customer.
+                if (String(rec.getValue({ fieldId: 'entity' })) !== String(customerId)) return;
+                const isSubsidiary = core.isSubsidiaryCustomer(customerData);
+                console.log(`[CM_DEBUG] verifySpecialFormCustomer: entity=${customerId} | subsidiaria=${isSubsidiary}`);
+                if (!isSubsidiary) return;
+                dialog.alert({
+                    title: 'Cliente no permitido',
+                    message: 'Los formularios de Cotizaciones Especiales son solo para clientes externos. No se permite usar una subsidiaria.'
+                });
+                if (clearOnBlocked) {
+                    rec.setValue({ fieldId: 'entity', value: '', ignoreFieldChange: false });
+                }
+            }).catch((e) => {
+                console.error('[CM_ERROR] verifySpecialFormCustomer: no se pudo verificar el cliente:', e);
+            });
+        };
+
+        /**
          * GATILLO 1: Inicialización de la página. Se lee el estado base inyectado por User Event.
          */
         const pageInit = (context) => {
-            // Invoice line lock first: independent of the margin fields checked below.
+            // Invoice line lock first: independent of the margin fields checked below and of the special-form bypass.
             installCopyPreviousBlock(context.currentRecord);
+
+            const special = isSpecialForm(context.currentRecord);
+            let formId = null;
+            try {
+                formId = context.currentRecord.getValue({ fieldId: 'customform' });
+            } catch (e) { /* already warned by isSpecialForm */ }
+            console.log(`[CM_DEBUG] pageInit: recordType=${context.currentRecord.type} | customform=${JSON.stringify(formId)} | especial=${special}`);
+
+            if (special) {
+                console.log('[CM_DEBUG] Formulario de Cotizaciones Especiales: sistema de márgenes omitido.');
+                verifySpecialFormCustomer(context.currentRecord, false);
+                return;
+            }
 
             try {
                 const rec = context.currentRecord;
@@ -102,6 +174,12 @@ define(['N/ui/dialog', 'N/search', 'N/runtime', './CM_Margin_System_Core', './CM
         const fieldChanged = (context) => {
             const { currentRecord: rec, sublistId, fieldId } = context;
 
+            if (isSpecialForm(rec)) {
+                logSpecialFormBypass('fieldChanged');
+                if (fieldId === 'entity') verifySpecialFormCustomer(rec, true);
+                return;
+            }
+
             if (fieldId === 'entity') {
                 handleCustomerChange(rec);
                 return;
@@ -129,6 +207,11 @@ define(['N/ui/dialog', 'N/search', 'N/runtime', './CM_Margin_System_Core', './CM
             const { currentRecord: rec, sublistId, fieldId } = context;
 
             if (sublistId !== 'item') return;
+
+            if (isSpecialForm(rec)) {
+                logSpecialFormBypass('postSourcing');
+                return;
+            }
 
             // Evitar interferir mientras se cargan datos maestros del cliente.
             if (globalState.isLoadingCustomer) {
@@ -243,6 +326,11 @@ define(['N/ui/dialog', 'N/search', 'N/runtime', './CM_Margin_System_Core', './CM
             const { currentRecord: rec, sublistId } = context;
 
             if (sublistId !== 'item') return true;
+
+            if (isSpecialForm(rec)) {
+                logSpecialFormBypass('validateLine');
+                return true;
+            }
 
             // Silenciar bloqueos durante el auto-ajuste iterativo
             if (globalState.isRecalculating) return true;

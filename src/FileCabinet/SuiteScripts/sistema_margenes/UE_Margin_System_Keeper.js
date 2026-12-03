@@ -155,6 +155,148 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/ui/serverWidget', './
         }
     };
 
+    const isEmptyValue = (value) => value === null || value === undefined || value === '' ||
+        (Array.isArray(value) && value.length === 0);
+
+    const readBodyValue = (rec, fieldId) => {
+        try {
+            return rec.getValue({ fieldId });
+        } catch (e) {
+            log.error({ title: `[CM_ERROR] resolveSpecialForm - ${fieldId} no legible`, details: e.message });
+            return null;
+        }
+    };
+
+    /**
+     * Special Quotations classification (Slice 3). `customform` is the signal. Fallbacks, in order, only when
+     * `customform` reads empty: the `cf` request parameter (UI create/edit), the script-written flag
+     * `custbody_sads_is_special_frm` (persisted by beforeSubmit) and, on VIEW of a saved record, a
+     * `search.lookupFields` of `customform` (1 governance unit). Cash Sale is never special. Fails open (logged).
+     * @param {Object} context - User Event context (newRecord, type, request).
+     * @returns {{special: boolean, source: string}}
+     */
+    const resolveSpecialForm = (context) => {
+        const { newRecord } = context;
+        const recordType = newRecord.type;
+        const trace = { customform: null, cf: null, flag: null, lookup: null };
+        let result = { special: false, source: 'none' };
+
+        try {
+            if (core.getSpecialQuotationFormId(recordType) === null) {
+                log.debug(`[CM_DEBUG] isSpecialFormRecord: ${recordType} no admite formulario especial.`);
+                return { special: false, source: 'type' };
+            }
+
+            trace.customform = readBodyValue(newRecord, 'customform');
+            if (!isEmptyValue(trace.customform)) {
+                result = { special: core.isSpecialQuotationForm({ recordType, formId: trace.customform }), source: 'customform' };
+            } else {
+                const params = context.request && context.request.parameters;
+                trace.cf = params ? params.cf : null;
+                if (!isEmptyValue(trace.cf)) {
+                    result = { special: core.isSpecialQuotationForm({ recordType, formId: trace.cf }), source: 'cf' };
+                } else {
+                    trace.flag = readBodyValue(newRecord, core.SPECIAL_FORM_FLAG_FIELD);
+                    if (trace.flag === true || trace.flag === 'T') {
+                        result = { special: true, source: 'flag' };
+                    } else if (context.type === context.UserEventType.VIEW && newRecord.id) {
+                        try {
+                            trace.lookup = search.lookupFields({ type: recordType, id: newRecord.id, columns: ['customform'] }).customform;
+                            result = { special: core.isSpecialQuotationForm({ recordType, formId: trace.lookup }), source: 'lookup' };
+                        } catch (lookupError) {
+                            log.error({ title: '[CM_ERROR] resolveSpecialForm - lookupFields customform', details: lookupError.message });
+                        }
+                    }
+                }
+            }
+        } catch (e) {
+            log.error({ title: '[CM_ERROR] resolveSpecialForm', details: e.message });
+            result = { special: false, source: 'error' };
+        }
+
+        log.debug({
+            title: '[CM_DEBUG] isSpecialFormRecord',
+            details: `recordType=${recordType} | id=${newRecord.id} | evento=${context.type} | customform=${JSON.stringify(trace.customform)} | cf=${JSON.stringify(trace.cf)} | flag=${JSON.stringify(trace.flag)} | lookup=${JSON.stringify(trace.lookup)} | source=${result.source} | especial=${result.special}`
+        });
+        return result;
+    };
+
+    /**
+     * Keeps the script-written flag in line with `customform` (beforeSubmit only), so VIEW can read it when
+     * `customform` is not readable there. Never blocks the save.
+     */
+    const syncSpecialFlag = (newRecord, isSpecial) => {
+        if (core.getSpecialQuotationFormId(newRecord.type) === null) return;
+        try {
+            const current = newRecord.getValue({ fieldId: core.SPECIAL_FORM_FLAG_FIELD });
+            const currentChecked = current === true || current === 'T';
+            if (currentChecked === isSpecial) return;
+            newRecord.setValue({ fieldId: core.SPECIAL_FORM_FLAG_FIELD, value: isSpecial });
+            log.debug(`[CM_DEBUG] syncSpecialFlag: ${core.SPECIAL_FORM_FLAG_FIELD}=${isSpecial} (recordType=${newRecord.type}, id=${newRecord.id}).`);
+        } catch (e) {
+            log.error({ title: '[CM_ERROR] syncSpecialFlag - no se pudo escribir el flag', details: e.message });
+        }
+    };
+
+    /**
+     * Special Quotations business rule: these forms are for external customers, never for subsidiaries
+     * (intercompany customers). Server-side authority; the Client Script only warns earlier.
+     * Fails closed: if the customer cannot be read, the save is blocked because the rule cannot be verified.
+     * Applies in every execution context. Must run outside the margin try/catch so its errors are not
+     * re-wrapped as ERR_SISTEMA_MARGENES.
+     */
+    const assertSpecialFormCustomerAllowed = (newRecord) => {
+        const customerId = newRecord.getValue({ fieldId: 'entity' });
+        if (!customerId) {
+            log.debug('[CM_DEBUG] assertSpecialFormCustomerAllowed: sin cliente, no se valida.');
+            return;
+        }
+
+        let customerData;
+        try {
+            customerData = search.lookupFields({
+                type: search.Type.CUSTOMER,
+                id: customerId,
+                columns: ['custentity_alm_check_intercompania']
+            });
+        } catch (e) {
+            log.error({ title: '[CM_ERROR] assertSpecialFormCustomerAllowed - cliente no legible', details: `entity=${customerId} | ${e.message}` });
+            throw error.create({
+                name: 'ERR_COTIZACION_ESPECIAL_CLIENTE_NO_VERIFICADO',
+                message: 'No se pudo verificar si el cliente es una subsidiaria. Intente guardar de nuevo.',
+                notifyOff: true
+            });
+        }
+
+        const isSubsidiary = core.isSubsidiaryCustomer(customerData);
+        log.debug(`[CM_DEBUG] assertSpecialFormCustomerAllowed: entity=${customerId} | intercompania=${JSON.stringify(customerData.custentity_alm_check_intercompania)} | subsidiaria=${isSubsidiary}`);
+        if (isSubsidiary) {
+            log.audit({ title: '[CM_WARN] Subsidiaria bloqueada en formulario especial', details: `recordType=${newRecord.type} | id=${newRecord.id} | entity=${customerId}` });
+            throw error.create({
+                name: 'ERR_COTIZACION_ESPECIAL_SUBSIDIARIA',
+                message: 'Los formularios de Cotizaciones Especiales son solo para clientes externos. No se permite usar una subsidiaria.',
+                notifyOff: true
+            });
+        }
+    };
+
+    /**
+     * Special Estimate VIEW: only the native Sales Order conversion stays, regardless of freight term.
+     * UI affordance only; server-side rules remain the authority.
+     */
+    const hideSpecialEstimateButtons = (context) => {
+        const { newRecord, form } = context;
+        if (newRecord.type !== 'estimate' || !form) return;
+        ['createcashsale', 'createinvoice'].forEach((id) => {
+            try {
+                form.removeButton({ id });
+                log.debug(`[CM_DEBUG] hideSpecialEstimateButtons: botón ${id} removido.`);
+            } catch (e) {
+                log.error({ title: `[CM_ERROR] hideSpecialEstimateButtons - ${id}`, details: e.message });
+            }
+        });
+    };
+
     /**
      * Hides native conversion buttons exclusively on the Estimate record.
      * This logic is NOT replicated on salesorder, invoice, or cashsale.
@@ -284,6 +426,16 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/ui/serverWidget', './
             }
         }
 
+        // Special Quotations forms (Slice 3): no margin injections, carry-over or freight-term buttons.
+        // Placed after the Invoice line lock so the lock is never bypassed.
+        if (resolveSpecialForm(context).special) {
+            log.debug(`[CM_DEBUG] beforeLoad: formulario especial (${context.type}). Se omiten inyecciones y carry-over del sistema de márgenes.`);
+            if (context.type === context.UserEventType.VIEW) {
+                hideSpecialEstimateButtons(context);
+            }
+            return;
+        }
+
         // Only run on create or edit to initialize data
         if (context.type === context.UserEventType.CREATE || context.type === context.UserEventType.EDIT) {
             try {
@@ -346,6 +498,16 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/ui/serverWidget', './
 
         // General Invoice line lock guard: outside the try below so its error is not re-wrapped as ERR_SISTEMA_MARGENES.
         assertInvoiceLinesUnchanged(context);
+
+        // Special Quotations forms (Slice 3): after the Invoice line lock guard, outside the margin try/catch so
+        // the error names are preserved. No margin or line-consistency validation; subsidiary customers rejected.
+        const isSpecial = resolveSpecialForm(context).special;
+        syncSpecialFlag(newRecord, isSpecial);
+        if (isSpecial) {
+            assertSpecialFormCustomerAllowed(newRecord);
+            log.debug(`[CM_DEBUG] beforeSubmit: formulario especial (${context.type}) validado. Se omite la validación del sistema de márgenes.`);
+            return;
+        }
 
         try {
             // 1. Obtener variables de cabecera en memoria (Ajustar ID de campos)

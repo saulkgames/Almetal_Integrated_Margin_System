@@ -110,6 +110,39 @@ Three layers, because `DISABLED` columns do not remove the native Insert, Remove
 
 Limits: there is no server guard on CREATE (no `oldRecord`); CREATE relies on `DISABLED` columns and the Client Script blocks. If NetSuite changes the `item_copy` button id, the Copy Previous hook stops working silently and only the EDIT save guard remains. CSV, web services, SuiteScript and other non-UI channels are **not** covered. The Client Script can still set line values programmatically on a locked Invoice (e.g. `convertLinesForCustomerType` for subsidiary customers, `processLineRecalculation`); on special forms this stops only after the Slice 3 bypass.
 
+### 2.8 Special Quotations forms: margin system bypass (Slice 3)
+On the three special forms (§5.8) the margin system does nothing. Signal: `customform` equal to the form registered for the record type (`core.isSpecialQuotationForm`: `estimate` `384`, `salesorder` `386`, `invoice` `385`; Cash Sale never qualifies). Requester console test on a new, unsaved Estimate (2026-12-02): the Client Script reads `customform` = `384` (`N/currentRecord`, `nlapiGetFieldValue`, DOM input and `cf` URL parameter agree).
+
+| Entry point | How the form is read | Status |
+|---|---|---|
+| CS `pageInit`, `fieldChanged`, `postSourcing`, `validateLine` (`isSpecialForm`) | `currentRecord.getValue('customform')` | Verified on Create; Edit inferred |
+| UE `beforeSubmit` (`resolveSpecialForm`) | `newRecord.getValue('customform')` | Verified on EDIT save of Estimate 384 (log `evento=edit | customform="384" | source=customform | especial=true`); CREATE inferred |
+| UE `beforeLoad` CREATE/EDIT | `customform`; if empty, `context.request.parameters.cf` | Inferred; a wrong answer only changes cosmetic injections |
+| UE `beforeLoad` VIEW | `customform`; if empty, the flag `custbody_sads_is_special_frm`; if the flag is not checked, `search.lookupFields({type, id, columns:['customform']})` (1 unit) | Result verified (special Estimate VIEW shows only the Sales Order button); the resolving `source` was not recorded. Lookup fallback not verified (no unflagged 384 record left to test) |
+
+Script-written flag `custbody_sads_is_special_frm` (§5.5): default unchecked. A checked default applied to every sales transaction on Create regardless of the form (requester test, 2026-12-02), so the flag is never the primary signal. UE `beforeSubmit` `syncSpecialFlag` sets it to match the `customform` classification (`true` on special forms, `false` when it was checked on another form); a `setValue` failure is logged and never blocks the save. Its only reader is UE `beforeLoad` VIEW. Verified: the flag is persisted on save although the form does not show it as editable.
+
+Behavior on special transactions: CS `pageInit` (after `installCopyPreviousBlock`), `fieldChanged`, `postSourcing` and `validateLine` return early (`validateLine` returns `true`). UE `beforeLoad` (after the Invoice lock) skips injections, carry-over and `hideEstimateOnlyButtons`; on VIEW of the special Estimate `hideSpecialEstimateButtons` removes `createcashsale` and `createinvoice` regardless of the freight term and keeps `createsalesord`. UE `beforeSubmit` (after `assertInvoiceLinesUnchanged`) skips line-consistency and hierarchy validation.
+
+Subsidiary block: special forms are for external customers. UE `beforeSubmit` `assertSpecialFormCustomerAllowed` (any execution context, outside the margin `try/catch`) throws `ERR_COTIZACION_ESPECIAL_SUBSIDIARIA` when `custentity_alm_check_intercompania` is truthy, and `ERR_COTIZACION_ESPECIAL_CLIENTE_NO_VERIFICADO` when the customer cannot be read (fail closed). CS `verifySpecialFormCustomer` warns earlier with an alert and clears `entity` when the user just picked a subsidiary.
+
+Diagnostic traces: UE `log.debug` `[CM_DEBUG] isSpecialFormRecord` (record type, id, event, `customform`, `cf`, flag, lookup, `source`, result) on every classification; `syncSpecialFlag`, `assertSpecialFormCustomerAllowed` and button removal traces; `log.audit` `[CM_WARN]` per subsidiary block; `[CM_ERROR]` when a value cannot be read or written. CS `console.log` `[CM_DEBUG] pageInit` (record type, `customform`, special) and one line per bypassed entry point; one-time `[CM_WARN]` if `customform` cannot be read.
+
+Unchanged on special forms: the Invoice line lock (§2.7). Non-special forms and Cash Sale keep their current behavior. Detection fails open (normal behavior, logged). The form ids come from the requester and are not verified against the live account. Not covered (Slice 6): transforms that open a special Sales Order or Invoice without `customform`/`cf` in `beforeLoad`.
+
+Account test results (requester, 2026-12-02):
+
+| Case | Result |
+|---|---|
+| New Estimate on form 384, CS `pageInit` | Passed: `customform="384" | especial=true` |
+| Save Estimate 384 (EDIT), UE `beforeSubmit` | Passed: `source=customform | especial=true`; flag persisted as checked |
+| VIEW of special Estimate | Passed: only the Sales Order button is shown |
+| VIEW of a 384 record without the flag (lookup fallback) | Not tested: no such record left. Risk: if the lookup fails, all buttons appear and `[CM_ERROR] resolveSpecialForm - lookupFields customform` is logged; saving the record from the UI sets the flag |
+| Estimate on normal form 108 | Passed: `especial=false`; discount flow unchanged |
+| Subsidiary customer on form 384 | Passed: CS alert and save error |
+
+Not tested in the account: Sales Order 386, Invoice 385, Cash Sale, Estimate CREATE save, and the Invoice line lock on special forms.
+
 ---
 
 ## 3. Formulas
@@ -166,10 +199,14 @@ Imports: `N/search`, `N/runtime`, `N/error`, `N/record`, `N/ui/serverWidget`, `.
 | `isSalesOrderSourcedInvoice` | helper | Invoice + `createdfrom` + `lookupFields` `recordtype` = `salesorder`; fails closed on lookup error; shared by `beforeLoad` and `beforeSubmit` | 1 lookup |
 | `assertInvoiceLinesUnchanged` | `beforeSubmit` EDIT, UI context | Blocks the save (`ERR_FACTURA_LINEAS_BLOQUEADAS`) when a Sales-Order-created Invoice has added, removed or changed item lines vs `oldRecord` (§2.7) | 1 lookup (+ 0 loads) |
 | `carryOverMarginState` | CREATE with `createdfrom` of type `estimate`/`salesorder` | Copies header `custbody_cust_serv_lvl`, `custbody_curr_cust_discount_limit`, `custbody_customer_level_service_rec`, `custbody_freigth_service_terms` and line `custcol_precio_sin_margen`, `custcol_mergn_desc_solicitado`, `custcol_margen_aplicado`, `custcol_sang_monto_sobrecargo_apli`, `custcol_drt_sobre_cargo` by line index | included above |
-| `hideEstimateOnlyButtons` | VIEW, estimate only | §2.5 | 0 |
+| `hideEstimateOnlyButtons` | VIEW, estimate only, non-special forms | §2.5 | 0 |
+| `resolveSpecialForm` | `beforeLoad` and `beforeSubmit`, after the Invoice lock | Special Quotations classification by `customform` with `cf`, flag and VIEW lookup fallbacks (§2.8); special → early return | 0; 1 lookup only on VIEW when `customform` and the flag are empty |
+| `hideSpecialEstimateButtons` | VIEW, special Estimate | Removes `createcashsale`, `createinvoice`; keeps `createsalesord` (§2.8) | 0 |
+| `syncSpecialFlag` | `beforeSubmit` | Writes `custbody_sads_is_special_frm` to match the classification; never blocks | 0 |
+| `assertSpecialFormCustomerAllowed` | `beforeSubmit`, special forms | Blocks subsidiary customers (`ERR_COTIZACION_ESPECIAL_SUBSIDIARIA`; fail closed `ERR_COTIZACION_ESPECIAL_CLIENTE_NO_VERIFICADO`) | 1 lookup |
 | `beforeSubmit` | CREATE / EDIT | First `assertInvoiceLinesUnchanged` (outside the `try/catch`); then customer lookup (limit + intercompany flag); validates `core.isLineAmountConsistent` per priced line (subsidiary included); skips margin hierarchy if subsidiary, otherwise inline hierarchy validation per line | 1 lookup |
 
-Errors thrown: `ERR_FACTURA_LINEAS_BLOQUEADAS` (Invoice line lock, EDIT), `ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`, `ERR_CAPACIDAD_ARTICULO_EXCEDIDA`, `ERR_LIMITE_CLIENTE_EXCEDIDO`, `ERR_LIMITE_USUARIO_EXCEDIDO`; any other exception is wrapped as `ERR_SISTEMA_MARGENES`.
+Errors thrown: `ERR_FACTURA_LINEAS_BLOQUEADAS` (Invoice line lock, EDIT), `ERR_COTIZACION_ESPECIAL_SUBSIDIARIA` and `ERR_COTIZACION_ESPECIAL_CLIENTE_NO_VERIFICADO` (special forms), `ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`, `ERR_CAPACIDAD_ARTICULO_EXCEDIDA`, `ERR_LIMITE_CLIENTE_EXCEDIDO`, `ERR_LIMITE_USUARIO_EXCEDIDO`; any other exception is wrapped as `ERR_SISTEMA_MARGENES`.
 
 ### 4.2 `CS_Margin_System.js` — Client Script 2.1
 Imports: `N/ui/dialog`, `N/search`, `N/runtime`, `./CM_Margin_System_Core`, `./CM_Surcharge_System_Core`. Entry points: `pageInit`, `fieldChanged`, `postSourcing`, `validateLine`, `validateInsert`, `validateDelete` (no `saveRecord`).
@@ -197,7 +234,7 @@ Imports: `N/ui/dialog`, `N/search`, `N/runtime`, `./CM_Margin_System_Core`, `./C
 | `getSubsidiaryPriceLevel` | helper | Reads `custscript_alm_price_lvl_subsidiaria`, default `6` |
 
 ### 4.3 `CM_Margin_System_Core.js` — Custom Module 2.1
-Imports: `N/error`, `N/log`. Exports `validateMarginRule(params)`, `isSubsidiaryCustomer(customerData)` (truthy `custentity_alm_check_intercompania`), and `isLineAmountConsistent({ rate, amount, quantity })`. 0 governance.
+Imports: `N/error`, `N/log`. Exports `validateMarginRule(params)`, `isSubsidiaryCustomer(customerData)` (truthy `custentity_alm_check_intercompania`), `isSpecialQuotationForm({ recordType, formId })` (Slice 3 signal; accepts string, number or lookup `[{ value }]`), `getSpecialQuotationFormId(recordType)`, `normalizeFormId(formId)`, the constant `SPECIAL_FORM_FLAG_FIELD` (§2.8), and `isLineAmountConsistent({ rate, amount, quantity })`. 0 governance.
 
 ### 4.4 `CM_Surcharge_System_Core.js` — Custom Module 2.1
 No imports. Exports `calculateSurcharge(params)`. 0 governance.
@@ -259,6 +296,7 @@ Imports `N/runtime`, `N/search`, `N/ui/message`, `N/ui/dialog`. Entry points `va
 | `custbody_customer_level_service_rec` | TEXT, LOCKED | CS `handleCustomerChange` |
 | `custbody_sang_hidden_surcharge_config` | TEXTAREA, HIDDEN | UE `beforeLoad` CREATE |
 | `custbody_freigth_service_terms` | SELECT → `customlist_freigth_level_service`, mandatory | User |
+| `custbody_sads_is_special_frm` | CHECKBOX, `STATICTEXT`, default unchecked, stored, `bodysale`; SDF `src/Objects/Custom Fields/Custbody/custbody_sads_is_special_frm.xml` | UE `beforeSubmit` `syncSpecialFlag` from `customform`; read only by UE `beforeLoad` VIEW (§2.8) |
 | `custpage_alm_inv_line_lock` | CHECKBOX, HIDDEN; runtime-only field added with `form.addField` (not an SDF object, not stored) | UE `beforeLoad` (`lockInvoiceItemColumns`), read by CS (§2.7) |
 
 ### 5.6 Transaction line fields
@@ -338,3 +376,4 @@ suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/CS_Margin_System.
 | 2026-12-01 | Rate/amount line consistency validation + K4 fix across 3 slices: (1/3 `2829053`) `core.isLineAmountConsistent` + CS `validateLine` guard; (2/3 `efc47f4`) `computeCutSurcharge` helper and `processLineRecalculation` setting `amount` + surcharge (closes K4); (3/3 `952aec8`) UE `beforeSubmit` guard (`ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`, covers subsidiary lines) — `planes/2026-12-01_rate_amount_consistency_slice_1..3_of_3.md` |
 | 2026-12-01 | Special Quotations System plan v3 and 9-slice index; Slice 2 detailed plan — `planes/Cotizaciones_especiales/` |
 | 2026-12-02 | Special Quotations slice 2/9: general Invoice item-line lock for Sales-Order-created Invoices (UE `beforeLoad` `DISABLED` columns + hidden flag, UE `beforeSubmit` `assertInvoiceLinesUnchanged`, CS Insert/Remove/Copy Previous blocks); opens K6 — §2.7, `planes/Cotizaciones_especiales/2026-12-01_sales_invoice_line_lock_slice_plan.md` |
+| 2026-12-02 | Special Quotations slice 3/9: margin system bypass on special forms 384/385/386 by `customform` (CS early returns; UE `beforeLoad`/`beforeSubmit` guards after the Invoice lock; VIEW fallbacks: script-written flag `custbody_sads_is_special_frm`, default unchecked, and `customform` lookup); special Estimate VIEW keeps only `createsalesord`; subsidiary customers blocked (`ERR_COTIZACION_ESPECIAL_SUBSIDIARIA`); closes K6 on special forms; account-tested on Estimate 384 and normal form 108 (lookup fallback, 386 and 385 not tested) — §2.8 |

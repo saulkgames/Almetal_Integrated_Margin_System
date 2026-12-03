@@ -174,7 +174,7 @@ Do not invent internal IDs. Resolve required IDs from the live account or the SD
 
 ### Rules
 
-- **RN-01:** Identify a special transaction by its `customform` ID, mapped by transaction type. The form field is locked by the requester.
+- **RN-01:** Identify a special transaction by its `customform` ID, mapped by transaction type. The form field is locked by the requester. Where `customform` is not readable (User Event `beforeLoad` VIEW), use the script-written flag `custbody_sads_is_special_frm` (default unchecked, set on save from `customform`) or a `customform` lookup (amended 2026-12-02).
 - **RN-02:** Only a manually added new item line starts at `price = -1` and `rate = 0`. The seller can edit the rate. Do not apply this initializer to lines inherited through transformation.
 - **RN-03:** Before save, reject a transaction if a priced Inventory Part or Kit component row has `rate = 0` or `amount = 0`. Group and EndGroup marker rows are excluded; validate the priced component rows within a group.
 - **RN-04:** Before save, reject if transaction `subtotal = 0` or `total = 0`. Confirm currency rounding and applicable line types in PRD. Do not assume negative values are invalid; the stated rule is specifically about zero.
