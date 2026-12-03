@@ -13,6 +13,7 @@
 - Revision 2: added the separate general Invoice line-lock requirement; clarified that Invoice posting on save is expected and approval of its source Sales Order is sufficient; split pricing initialization, nonzero validation, and transformation preservation; recorded the locally available Logger dependency and TOTP documents generated outside this repository.
 - Revision 3 (2026-12-02): Slice 3 detection by `customform` (verified readable in the Client Script on Create); the flag `custbody_sads_is_special_frm` is script-written (default unchecked) and read only in UE `beforeLoad` VIEW, with a `lookupFields` fallback; a checked default was rejected because it applied to every transaction. Added the subsidiary-customer block on special forms (requester rule).
 - Revision 4 (2026-12-02): Slice 4 implemented in a separate Client Script (`customscript_cs_special_est_pricing`) and account-tested. Slice 5 redefined by the requester as a horizontal business rule ("no item or material may be sold at 0.00"): every form, Estimate, Sales Order, Invoice and Cash Sale, UI only, CREATE and EDIT; server check in the existing margin User Event, UI warning in the existing margin Client Script; split into 5.0 (docs), 5.1 (server) and 5.2 (UI warning). The rule existed before in the legacy DRT Client Script, whose deployments were deleted in 2026-11 because it conflicted with the margin system.
+- Revision 5 (2026-12-02): Slices 5.1 and 5.2 implemented. Slice 6 closed without code: transforms keep values natively and the special form by account configuration; approval inheritance moved to Slice 7; K6 closed (special forms have no freight-term field; manual form lock on normal Invoices; subsidiary path accepted).
 - Approval: requester approved v3 and this slice order on 2026-12-01; requester will implement the slices independently.
 
 ## Delivery rule
@@ -66,7 +67,7 @@ Implement one slice at a time. Close each slice with verification against its ac
 **Files:** existing margin Client Script/User Event and their SDF objects, only as needed.
 
 ### Tasks
-- Out of scope for this slice (record for Slice 6): the margin Client Script can still re-price lines of a locked Invoice on normal forms (convertLinesForCustomerType for subsidiary customers, processLineRecalculation on freight-term change). Slice 3 bypass covers only the three special forms. Para resolver esto editare MANUALMENTE el formulario de facrturas para que el campo Terminos de Entrega no pueda ser editado.
+- Out of scope for this slice (recorded for Slice 6; closed there on 2026-12-02 as K6): the margin Client Script can still re-price lines of a locked Invoice on normal forms (convertLinesForCustomerType for subsidiary customers, processLineRecalculation on freight-term change). Slice 3 bypass covers only the three special forms. Para resolver esto editare MANUALMENTE el formulario de facrturas para que el campo Terminos de Entrega no pueda ser editado.
 - Identify special forms by `customform` (CS verified on Create). UE `beforeLoad` VIEW falls back to the script-written flag `custbody_sads_is_special_frm` (default unchecked, set by `beforeSubmit`) and to a `customform` lookup.
 - Reject subsidiary customers (`custentity_alm_check_intercompania`) on special forms: UE `beforeSubmit` authority, CS early alert.
 - Make the current margin Client Script return before its calculations/validations on those forms.
@@ -149,20 +150,20 @@ The existing margin User Event and Client Script are used instead of new scripts
 
 ## Slice 6 — Preserve values through transformations
 
-**Files:** new User Event/domain logic under `Sistema_cotizaciones_especiales/`.
+**Status (2026-12-02):** closed as verification and documentation only; no code. Approved by the requester.
 
-### Tasks
-
-- Preserve source line price level, rate, and amount through Estimate → Sales Order and Sales Order → Invoice.
-- Preserve the special form on each supported transformation.
-- Do not transfer approval state to a transformed special Sales Order.
-- An Invoice from an approved Sales Order relies on the source Sales Order approval and posts on save; it has no separate approval gate in this release.
+| Item | Resolution |
+|---|---|
+| Line price level, rate, amount through Estimate → Sales Order and Sales Order → Invoice | Native transform. Account tests: 384 → 386 passed (Slice 4 tests); 386 → 385 values consistent (requester, 2026-12-02) |
+| Special form on each transform | Account configuration: the transform keeps special → special and normal → normal; the form field is inline and cannot be edited. Prerequisite recorded in README §6 |
+| Approval not inherited by a transformed special Sales Order; Invoice relies on Sales Order approval | Moved to Slice 7 (needs the approval lifecycle) |
+| K6 (margin Client Script re-pricing lines of a locked Invoice) | Closed. Special forms: Slice 3 bypass, and the freight-term field is not on the special forms. Normal forms: the requester locks the freight-term field on the Invoice form manually; the subsidiary-customer path (`convertLinesForCustomerType`) is an accepted risk |
+| `beforeLoad` classification of a transformed special Sales Order/Invoice without `customform`/`cf` | Closed: covered by the Slice 3 save-path verification; any `beforeLoad` effect is cosmetic |
 
 ### Acceptance
 
-- Both supported transforms preserve the stated source values and special form.
-- A transformed special Sales Order begins pending.
-- A Sales-Order-created Invoice posts normally and requires no separate Invoice approval.
+- Both supported transforms preserve price level, rate and amount, and stay on the special form (verified).
+- No code change; no new deployment.
 
 ## Slice 7 — Approval lifecycle for special Estimates and Sales Orders
 
@@ -179,6 +180,7 @@ The existing margin User Event and Client Script are used instead of new scripts
 - Editing an approved special Estimate or Sales Order resets it to pending; an already-pending record stays pending.
 - A transformed special Sales Order requires its own approval before transforming to Invoice.
 - Approval of the source Sales Order is sufficient for its Invoice transform; the Invoice posts on save and has no separate approval gate.
+- Moved from Slice 6: do not transfer approval state to a transformed special Sales Order (it begins pending).
 
 ### Acceptance
 

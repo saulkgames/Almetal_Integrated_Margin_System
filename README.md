@@ -130,7 +130,7 @@ Subsidiary block: special forms are for external customers. UE `beforeSubmit` `a
 
 Diagnostic traces: UE `log.debug` `[CM_DEBUG] isSpecialFormRecord` (record type, id, event, `customform`, `cf`, flag, lookup, `source`, result) on every classification; `syncSpecialFlag`, `assertSpecialFormCustomerAllowed` and button removal traces; `log.audit` `[CM_WARN]` per subsidiary block; `[CM_ERROR]` when a value cannot be read or written. CS `console.log` `[CM_DEBUG] pageInit` (record type, `customform`, special) and one line per bypassed entry point; one-time `[CM_WARN]` if `customform` cannot be read.
 
-Unchanged on special forms: the Invoice line lock (§2.7). Non-special forms and Cash Sale keep their current behavior. Detection fails open (normal behavior, logged). The form ids come from the requester and are not verified against the live account. Not covered (Slice 6): transforms that open a special Sales Order or Invoice without `customform`/`cf` in `beforeLoad`.
+Unchanged on special forms: the Invoice line lock (§2.7). Non-special forms and Cash Sale keep their current behavior. Detection fails open (normal behavior, logged). The form ids come from the requester and are not verified against the live account. Transforms keep the special form by account configuration (§6); a transformed special Sales Order or Invoice without `customform`/`cf` in `beforeLoad` only affects cosmetic injections, and the save path reads `customform` (closed in Slice 6).
 
 Account test results (requester, 2026-12-02):
 
@@ -391,6 +391,8 @@ Manifest dependencies not in the repo: `customlist_sang_list_clasifi_client` (+ 
 - Account feature Multiple Prices enabled; forms expose Price Level and Rate on the item sublist.
 - Client-side lookups run with the user's role: the role needs read access to customer custom fields and `customrecord_margin_system_lvl_service`.
 - Transaction forms include all margin body and line fields; otherwise `pageInit` logs `[CM_WARN]` and the CS does nothing on load (the Invoice Copy Previous block still installs, because it runs first).
+- Special Quotations forms (§2.8): account configuration keeps transforms on the same form family (Estimate 384 → Sales Order 386 → Invoice 385; normal → normal), and the form field is inline and not editable. The freight-term field is not on the special forms. If this configuration changes, the special rules stop applying to the transformed record (Slice 6).
+- Normal Invoice form: the freight-term field is locked manually by the requester so the margin Client Script cannot re-price lines of a locked Invoice (closes K6).
 - Invoice line lock (§2.7): the UE deployment on Invoice runs as ADMINISTRATOR, so the source-type lookup does not depend on the user's role. Item columns that are not on a form are skipped silently; `grossamt` and `tax1amt` IDs were confirmed by the requester.
 
 ---
@@ -419,7 +421,6 @@ suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/CS_Margin_System.
 | K2 | Changing to a subsidiary customer does not re-price existing lines. | `CS_Margin_System.js` `handleCustomerChange` |
 | K3 | `custcol_margen_estandar = 0` with a discount or surcharge throws `MATH_DIV_BY_ZERO_PREVENTION`. | `CM_Margin_System_Core.js` |
 | K5 | Configured tier `0` falls back to the default factor. | `CM_Surcharge_System_Core.js` |
-| K6 | On a locked Invoice (§2.7) the margin Client Script can still change lines programmatically: `convertLinesForCustomerType` (subsidiary customer) and `processLineRecalculation` (freight-term change) ignore the lock. On the three special forms this ends with the Slice 3 bypass; on normal forms it needs a decision (planned for Slice 6). | `CS_Margin_System.js` |
 
 ### 8.2 History
 | Date | Change |
@@ -435,4 +436,5 @@ suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/CS_Margin_System.
 | 2026-12-02 | Special Quotations slice 3/9: margin system bypass on special forms 384/385/386 by `customform` (CS early returns; UE `beforeLoad`/`beforeSubmit` guards after the Invoice lock; VIEW fallbacks: script-written flag `custbody_sads_is_special_frm`, default unchecked, and `customform` lookup); special Estimate VIEW keeps only `createsalesord`; subsidiary customers blocked (`ERR_COTIZACION_ESPECIAL_SUBSIDIARIA`); closes K6 on special forms; account-tested on Estimate 384 and normal form 108 (lookup fallback, 386 and 385 not tested) — §2.8 |
 | 2026-12-02 | Special Quotations slice 4/9: new Client Script `customscript_cs_special_est_pricing` (Estimate, Sales Order) sets Custom price level and rate `0` when the seller picks an item on forms 384/386; pure rules in `Sistema_cotizaciones_especiales/domain/`; deployed and account-tested (Sales Order case passed after moving the script up in Scripted Records); zero-value saves stay possible until Slice 5 — §2.9, §4.7 |
 | 2026-12-02 | Slice 5 redefined as a horizontal nonzero-sale rule (slice 5.0, docs). Slice 5.1: `CM_Nonzero_Sale_Rules.js` and UE `beforeSubmit` `assertNonzeroSale` (`ERR_VENTA_MONTO_CERO`) on every form of Estimate, Sales Order, Invoice and Cash Sale, UI only; account-tested (special forms, Cash Sale, Group, CSV; normal-form case not executable because the price level is locked) — §2.10, §4.8 |
-| 2026-12-02 | Slice 5.2: CS `saveRecord` warns and cancels the save when a committed sellable line is at 0.00, on every form; lines only; account test pending — §2.10, §4.2 |
+| 2026-12-02 | Slice 5.2: CS `saveRecord` warns and cancels the save when a committed sellable line is at 0.00, on every form; lines only; approved and committed by the requester (`39c6a10`); individual case results, including a zero line still in edit, were not reported — §2.10, §4.2 |
+| 2026-12-02 | Slice 6/9 closed without code: transforms keep price level, rate and amount natively (384 → 386 and 386 → 385 verified) and the special form by account configuration (§6); approval inheritance moved to Slice 7; K6 closed (no freight-term field on special forms, manual lock on the normal Invoice form, subsidiary re-pricing path accepted as a risk) |
