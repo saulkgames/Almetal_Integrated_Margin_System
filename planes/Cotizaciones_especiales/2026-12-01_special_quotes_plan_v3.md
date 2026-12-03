@@ -16,6 +16,7 @@ Change history:
 - v2: clarified temporary zero-price behavior, nonzero save requirements, user-owned form setup, JSON approver parameter, shared Logger dependency, PRD-only execution, and TOTP research deliverables.
 - v3: accepted that invoices post on save; approval of the source Sales Order is sufficient for its Invoice transform; added a separate, form-independent Invoice item-line mutation lock; restricted special Sales Orders/Invoices to the transform path; narrowed zero checks to priced Inventory Part/Kit components; recorded the locally available SADS Logger module and required deploy/category updates.
 - Approval: requester approved v3 on 2026-12-01 and will implement the slices independently.
+- Amendment 2026-12-02: RN-03/RN-04 redefined by the requester as a horizontal business rule (every form; Estimate, Sales Order, Invoice and Cash Sale; sellable line types; UI only; CREATE and EDIT). Delivered as Slice 5.0–5.2 in the slice plan.
 
 ## 1. Objective
 
@@ -33,7 +34,7 @@ The initial approval flow will not require TOTP. Its approval action should leav
 - Existing margin Client Script and User Event skip margin behavior only on the special forms.
 - General Invoice item-line lock: on every Invoice created from a Sales Order, block adding, editing, or deleting item-sublist lines, regardless of form. Other fields and sublists remain editable.
 - New-line temporary initialization to Custom price level (`-1`) and rate `0`.
-- Server-side nonzero checks before save for priced Inventory Part and Kit component rows, plus the stated transaction header totals. Group/EndGroup marker rows are excluded.
+- Server-side nonzero checks before save for sellable item lines, plus the stated transaction header totals, on every form of Estimate, Sales Order, Invoice and Cash Sale (horizontal business rule, amended 2026-12-02; RN-03/RN-04). Group/EndGroup marker rows are excluded.
 - Preserve source line prices and amounts through Estimate → Sales Order → Invoice.
 - Approval is required for special Estimates and Sales Orders. The approval of a Sales Order is sufficient for its Invoice transform; the Invoice posts on save and has no separate approval gate in this release.
 - Approval allowed to an Administrator role or a user ID in the JSON script parameter. One authorized approver is sufficient; self-approval is allowed.
@@ -176,8 +177,8 @@ Do not invent internal IDs. Resolve required IDs from the live account or the SD
 
 - **RN-01:** Identify a special transaction by its `customform` ID, mapped by transaction type. The form field is locked by the requester. Where `customform` is not readable (User Event `beforeLoad` VIEW), use the script-written flag `custbody_sads_is_special_frm` (default unchecked, set on save from `customform`) or a `customform` lookup (amended 2026-12-02).
 - **RN-02:** Only a manually added new item line starts at `price = -1` and `rate = 0`. The seller can edit the rate. Do not apply this initializer to lines inherited through transformation.
-- **RN-03:** Before save, reject a transaction if a priced Inventory Part or Kit component row has `rate = 0` or `amount = 0`. Group and EndGroup marker rows are excluded; validate the priced component rows within a group.
-- **RN-04:** Before save, reject if transaction `subtotal = 0` or `total = 0`. Confirm currency rounding and applicable line types in PRD. Do not assume negative values are invalid; the stated rule is specifically about zero.
+- **RN-03 (amended 2026-12-02):** Horizontal business rule: no item or material may be sold at 0.00. Before a UI save (CREATE and EDIT), on every form (normal and special) of Estimate, Sales Order, Invoice and Cash Sale, reject the transaction if a sellable line (`InvtPart`, `NonInvtPart`, `Service`, `OthCharge`, `Assembly`, `Kit`; closed list, exact values confirmed in the account) has `rate` or `amount` equal to 0 after rounding to 2 decimals. Group, EndGroup, Description, Subtotal, Discount, Markup, Payment and unknown types are not checked; Group components are checked as ordinary lines. The rule existed before in the legacy DRT Client Script, whose deployments were deleted in 2026-11 because it conflicted with the margin system.
+- **RN-04 (amended 2026-12-02):** Same scope as RN-03. Before save, reject if body `subtotal = 0` or `total = 0` (native totals). Server-side only; the Client Script warning checks lines only because header totals can be recalculated after the line commit. Do not assume negative values are invalid; the stated rule is specifically about zero.
 - **RN-05:** A new special Estimate or Sales Order starts pending approval. An Invoice transformed from an approved Sales Order posts on save and does not require separate Invoice approval in this release.
 - **RN-06:** One approval by an Administrator or a user in the configured JSON list is sufficient. Self-approval is allowed.
 - **RN-07:** Editing an approved special Estimate or Sales Order resets approval to pending. Editing an already-pending special Estimate or Sales Order keeps it pending.
@@ -245,7 +246,7 @@ Invoice posting on save is expected. Approval of the source Sales Order is suffi
 | R5 | Zero line or header amounts could persist | Temporary zero is allowed during entry | Invalid sales transaction could be saved | Server-side nonzero validation before save |
 | R6 | Invoice posts on save and has no separate approval in this release | Requester confirmed standard Invoice posting behavior and Sales Order approval sufficiency | Invoice lines must not be changed after creation from Sales Order | RN-14 blocks UI item-line insert/edit/delete on every Invoice from Sales Order; other channels remain out of scope |
 | R7 | Logger category could silently fall back | Logger has a closed module-label allowlist | Logs lose the intended category | Update module list and Logger allowlist; include the Logger file in deploy scope and validate with a controlled test |
-| R8 | Group marker rows may not carry their own price | Group/EndGroup rows are structural; priced components carry amounts | A blanket check could reject valid groups or miss a zero-priced component | Exclude Group/EndGroup markers and validate each priced Inventory Part/Kit component |
+| R8 | Group marker rows may not carry their own price | Group/EndGroup rows are structural; priced components carry amounts | A blanket check could reject valid groups or miss a zero-priced component | Exclude Group/EndGroup markers and validate each sellable line (Group components and Kit lines) |
 
 The requester approved this v3 plan and the slice breakdown on 2026-12-01. Implementation will be requester-led.
 
@@ -255,9 +256,12 @@ The requester approved this v3 plan and the slice breakdown on 2026-12-01. Imple
 |---|---|---|---|
 | Normal form transaction | RN-01 | Existing margin behavior unchanged | Regression |
 | Special form, manually add item | RN-02 | Custom price and zero starting rate; rate remains editable | Happy path |
-| Save priced Inventory Part/Kit component with zero rate or amount | RN-03 | Save blocked; Group/EndGroup markers are not evaluated | Error |
-| Kit/group with priced components | RN-03 | Validate priced Inventory Part/Kit components; skip Group/EndGroup markers | Boundary |
+| Save sellable line with zero rate or amount, special form | RN-03 | Save blocked; Group/EndGroup markers are not evaluated | Error |
+| Save sellable line with zero rate or amount, normal form (e.g. 108) | RN-03 | Save blocked (horizontal rule) | Error |
+| Save Cash Sale with a zero-value sellable line | RN-03 | Save blocked | Error |
+| Kit/group with priced components | RN-03 | Validate Group components and Kit lines; skip Group/EndGroup markers | Boundary |
 | Save zero subtotal or total | RN-04 | Save blocked | Error |
+| CSV or other non-UI save with a zero-value line | RN-03/RN-12 | Not blocked (UI only) | Limitation |
 | Estimate → Sales Order | RN-08/09 | Values and special form preserved; transformed Sales Order is pending | Transform |
 | Sales Order → Invoice | RN-08/10 | Values and special form preserved; approved source Sales Order is sufficient; Invoice posts on save | Transform |
 | Direct special Sales Order creation | RN-15 | Save blocked; special Sales Order must come from Estimate transform | Boundary |
@@ -292,7 +296,7 @@ The requester chose `Almetal-PR-Saul` as the working account. Any deployment or 
 | D2 | Direct special Sales Order/Invoice creation is disallowed; only Estimate → Sales Order → Invoice transforms are permitted | Requester | Resolved |
 | D3 | Confirm whether an explicit reject/return action is required | Requester | No for basic approve/pending flow |
 | D4 | Verify the Client Script can identify Sales-Order-created Invoices and block item-line insert/edit/delete on all forms without blocking header/other sublist edits | Technical test | Yes |
-| D5 | RN-03 scope confirmed: check priced Inventory Part/Kit component rows only; Group/EndGroup marker rows are excluded. Verify representative examples during Slice 5. | Requester/technical test | No; acceptance test only |
+| D5 | RN-03 scope amended 2026-12-02: horizontal rule on every form of Estimate, Sales Order, Invoice and Cash Sale; sellable line types (closed list); Group/EndGroup marker rows excluded; UI only; CREATE and EDIT. Verify representative examples during Slice 5.1. | Requester/technical test | Resolved; acceptance test only |
 | D6 | Verify roles 1027/1020 can create Logger entries and overflow files | Technical test | Yes |
 | D7 | Validate shared Logger module resolution and SDF dependencies | Technical validation | Yes |
 | D8 | Authorize one production Logger write test, if needed | Requester | Yes for runtime test |
