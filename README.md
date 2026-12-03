@@ -47,6 +47,7 @@ Agent rules and task routing: see `AGENTS.md`. This file is the detailed referen
     │       ├── CS_Margin_System.js          # Client Script: UI controller, Invoice row-button blocks
     │       ├── CM_Margin_System_Core.js     # Pure margin math, line-amount consistency + subsidiary detection
     │       ├── CM_Surcharge_System_Core.js  # Pure cutting-surcharge math
+    │       ├── CM_Nonzero_Sale_Rules.js     # Pure nonzero-sale rule (all forms, §2.10)
     │       ├── Sistema_cotizaciones_especiales/  # Special Quotations (entrypoints/, domain/); Slice 4 line pricing
     │       └── *.md                         # Early release notes (stale IDs; historical only)
     └── Objects/
@@ -159,6 +160,31 @@ On the special Estimate (`384`) and Sales Order (`386`), when the seller picks o
 
 Account test results (requester, 2026-12-02): all Slice 4 cases passed (Estimate 384 new line and item change, Estimate 384 → Sales Order 386 transform keeps inherited lines, manual line on Sales Order 386 after moving the script up in Scripted Records, normal form 108 unchanged, Group item behavior as documented). Individual console values were not reported.
 
+### 2.10 Nonzero-sale rule (Slice 5.1, all forms)
+Business rule: no item or material may be sold at 0.00. It applies to Estimate, Sales Order, Invoice and Cash Sale on every form (normal and special 384/385/386), on UI saves only (CREATE and EDIT, header-only edits included). It replaces the rule of the legacy DRT Client Script (deployments deleted 2026-11).
+
+| Check | Condition | Blocks |
+|---|---|---|
+| Lines | Sellable `itemtype` (`InvtPart`, `NonInvtPart`, `Service`, `OthCharge`, `Assembly`, `Kit`) with `rate` or `amount` = 0 after rounding to 2 decimals (empty counts as 0) | Yes |
+| Header | Body `subtotal` or `total` = 0 | Yes; an empty read is skipped and logged in the debug trace (R4) |
+| Not checked | `Group`, `EndGroup`, `Description`, `Subtotal`, `Discount`, `Markup`, `Payment`, unknown types; `grossamt`, `tax1amt` | — |
+
+Server authority: UE `beforeSubmit` `assertNonzeroSale`, after `assertInvoiceLinesUnchanged` and before the special-form early return, outside the margin `try/catch`; error `ERR_VENTA_MONTO_CERO` with the line numbers and fields. Pure rule: `CM_Nonzero_Sale_Rules.js` (§4.8). Traces: `log.debug` `[CM_DEBUG] assertNonzeroSale` on every UI save (record type, item types, totals, findings); `log.audit` `[CM_WARN]` per block.
+
+Accepted risks (requester, 2026-12-02): any UI edit of a historical transaction with a zero-value line is blocked, including posted Invoices; an Invoice created from a Sales Order with zero-value lines cannot be saved until the Sales Order is fixed (the lines are locked by §2.7). Not covered: CSV, web services, scripts. The `itemtype` values of the closed list were not individually reported from the account logs. UI warning before submit (`saveRecord`) is Slice 5.2.
+
+Account test results (requester, 2026-12-02):
+
+| Case | Result |
+|---|---|
+| Normal form (108) with a zero-value line | Not executed: normal forms lock the price level, so a zero line cannot be entered there. The rule is applied to normal forms as a precaution |
+| Special Estimate 384, line left at 0 (Slice 4) | Passed: blocked |
+| Cash Sale with a zero-value line | Passed: blocked |
+| Group with a zero-value component | Passed: the component line is blocked, not the Group marker |
+| Transaction with prices > 0 | Passed: saved; header totals readable (R4 closed for `beforeSubmit`) |
+| Header-only edit of a historical transaction with a zero line | Passed: blocked (accepted risk R1) |
+| CSV import with a zero-value line | Passed: not blocked (UI only) |
+
 ---
 
 ## 3. Formulas
@@ -219,10 +245,11 @@ Imports: `N/search`, `N/runtime`, `N/error`, `N/record`, `N/ui/serverWidget`, `.
 | `resolveSpecialForm` | `beforeLoad` and `beforeSubmit`, after the Invoice lock | Special Quotations classification by `customform` with `cf`, flag and VIEW lookup fallbacks (§2.8); special → early return | 0; 1 lookup only on VIEW when `customform` and the flag are empty |
 | `hideSpecialEstimateButtons` | VIEW, special Estimate | Removes `createcashsale`, `createinvoice`; keeps `createsalesord` (§2.8) | 0 |
 | `syncSpecialFlag` | `beforeSubmit` | Writes `custbody_sads_is_special_frm` to match the classification; never blocks | 0 |
+| `assertNonzeroSale` | `beforeSubmit` CREATE / EDIT, UI context, all forms | Blocks zero-value sellable lines and zero `subtotal`/`total` (`ERR_VENTA_MONTO_CERO`, §2.10); runs before the special-form early return | 0 |
 | `assertSpecialFormCustomerAllowed` | `beforeSubmit`, special forms | Blocks subsidiary customers (`ERR_COTIZACION_ESPECIAL_SUBSIDIARIA`; fail closed `ERR_COTIZACION_ESPECIAL_CLIENTE_NO_VERIFICADO`) | 1 lookup |
 | `beforeSubmit` | CREATE / EDIT | First `assertInvoiceLinesUnchanged` (outside the `try/catch`); then customer lookup (limit + intercompany flag); validates `core.isLineAmountConsistent` per priced line (subsidiary included); skips margin hierarchy if subsidiary, otherwise inline hierarchy validation per line | 1 lookup |
 
-Errors thrown: `ERR_FACTURA_LINEAS_BLOQUEADAS` (Invoice line lock, EDIT), `ERR_COTIZACION_ESPECIAL_SUBSIDIARIA` and `ERR_COTIZACION_ESPECIAL_CLIENTE_NO_VERIFICADO` (special forms), `ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`, `ERR_CAPACIDAD_ARTICULO_EXCEDIDA`, `ERR_LIMITE_CLIENTE_EXCEDIDO`, `ERR_LIMITE_USUARIO_EXCEDIDO`; any other exception is wrapped as `ERR_SISTEMA_MARGENES`.
+Errors thrown: `ERR_FACTURA_LINEAS_BLOQUEADAS` (Invoice line lock, EDIT), `ERR_VENTA_MONTO_CERO` (nonzero-sale rule, all forms), `ERR_COTIZACION_ESPECIAL_SUBSIDIARIA` and `ERR_COTIZACION_ESPECIAL_CLIENTE_NO_VERIFICADO` (special forms), `ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`, `ERR_CAPACIDAD_ARTICULO_EXCEDIDA`, `ERR_LIMITE_CLIENTE_EXCEDIDO`, `ERR_LIMITE_USUARIO_EXCEDIDO`; any other exception is wrapped as `ERR_SISTEMA_MARGENES`.
 
 ### 4.2 `CS_Margin_System.js` — Client Script 2.1
 Imports: `N/ui/dialog`, `N/search`, `N/runtime`, `./CM_Margin_System_Core`, `./CM_Surcharge_System_Core`. Entry points: `pageInit`, `fieldChanged`, `postSourcing`, `validateLine`, `validateInsert`, `validateDelete` (no `saveRecord`).
@@ -269,6 +296,9 @@ Path: `src/FileCabinet/SuiteScripts/Facturama_Integration/lib/sads_fama_logger.j
 | `domain/SE_Line_Pricing_Rules.js` | Custom Module 2.1, no `N/*` | `shouldInitializeLine`, `isNonZeroAmount`, constants `CUSTOM_PRICE_LEVEL`, `INITIAL_RATE`, `SUPPORTED_RECORD_TYPES`, `EXCLUDED_ITEM_TYPES` |
 
 Imports `../../CM_Margin_System_Core` (read-only reuse). 0 governance.
+
+### 4.8 `CM_Nonzero_Sale_Rules.js` — Custom Module 2.1
+No imports. Exports `SUPPORTED_RECORD_TYPES`, `SELLABLE_ITEM_TYPES`, `HEADER_TOTAL_FIELDS`, `isZeroAmount`, `isSupportedRecordType`, `isSellableItemType`, `findZeroValueLines(lines)` (1-based `line`), `findZeroHeaderTotals(totals)` (empty values skipped) and `buildZeroSaleMessage({ lines, headerFields })` (Spanish message). Used by UE `assertNonzeroSale` (§2.10); planned for CS `saveRecord` (Slice 5.2). 0 governance.
 
 ### 4.6 `drt_ci_costo_venta_cs.js` — legacy Client Script 2.x (third party)
 Imports `N/runtime`, `N/search`, `N/ui/message`, `N/ui/dialog`. Entry points `validateLine`, `fieldChanged`, `postSourcing`. Uses `custcol_drt_rate_backup`, `custcol_drt_rate_block`, `custcol_pfpdescuento_`, `custcol_drt_descuento_maximo_art`, `custentity_drt_descuento_maxio`, `custentity_drt_modificacion_importe`. Contains 3 `debugger;` statements. Conflicted with the margin system (see `Margin_System_Diagnostic_Report.md`); its deployments were deleted in production. The script record XML was removed from the project (2026-12); the file stays in the repo, out of deploy scope.
@@ -403,3 +433,4 @@ suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/CS_Margin_System.
 | 2026-12-02 | Special Quotations slice 2/9: general Invoice item-line lock for Sales-Order-created Invoices (UE `beforeLoad` `DISABLED` columns + hidden flag, UE `beforeSubmit` `assertInvoiceLinesUnchanged`, CS Insert/Remove/Copy Previous blocks); opens K6 — §2.7, `planes/Cotizaciones_especiales/2026-12-01_sales_invoice_line_lock_slice_plan.md` |
 | 2026-12-02 | Special Quotations slice 3/9: margin system bypass on special forms 384/385/386 by `customform` (CS early returns; UE `beforeLoad`/`beforeSubmit` guards after the Invoice lock; VIEW fallbacks: script-written flag `custbody_sads_is_special_frm`, default unchecked, and `customform` lookup); special Estimate VIEW keeps only `createsalesord`; subsidiary customers blocked (`ERR_COTIZACION_ESPECIAL_SUBSIDIARIA`); closes K6 on special forms; account-tested on Estimate 384 and normal form 108 (lookup fallback, 386 and 385 not tested) — §2.8 |
 | 2026-12-02 | Special Quotations slice 4/9: new Client Script `customscript_cs_special_est_pricing` (Estimate, Sales Order) sets Custom price level and rate `0` when the seller picks an item on forms 384/386; pure rules in `Sistema_cotizaciones_especiales/domain/`; deployed and account-tested (Sales Order case passed after moving the script up in Scripted Records); zero-value saves stay possible until Slice 5 — §2.9, §4.7 |
+| 2026-12-02 | Slice 5 redefined as a horizontal nonzero-sale rule (slice 5.0, docs). Slice 5.1: `CM_Nonzero_Sale_Rules.js` and UE `beforeSubmit` `assertNonzeroSale` (`ERR_VENTA_MONTO_CERO`) on every form of Estimate, Sales Order, Invoice and Cash Sale, UI only; account-tested (special forms, Cash Sale, Group, CSV; normal-form case not executable because the price level is locked) — §2.10, §4.8 |

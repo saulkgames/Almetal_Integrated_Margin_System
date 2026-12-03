@@ -11,7 +11,7 @@
  * @RiotID - ares98
  */
 
-define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/ui/serverWidget', './CM_Margin_System_Core'], (search, runtime, error, record, serverWidget, core) => {
+define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/ui/serverWidget', './CM_Margin_System_Core', './CM_Nonzero_Sale_Rules'], (search, runtime, error, record, serverWidget, core, nonzeroRules) => {
 
     /**
      * Item-sublist columns shown read-only on Sales-Order-created Invoices.
@@ -153,6 +153,62 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/ui/serverWidget', './
                 }
             }
         }
+    };
+
+    /**
+     * Horizontal nonzero-sale rule (Slice 5.1, RN-03/RN-04): on every form of Estimate, Sales Order, Invoice and
+     * Cash Sale, a UI save (CREATE or EDIT, header-only edits included) is rejected when a sellable line has `rate`
+     * or `amount` at 0.00, or when body `subtotal` or `total` is 0.00. Applies to normal and special forms, so it
+     * must run before the special-form early return, and outside the margin try/catch so the error name is kept.
+     * Non-UI channels (CSV, web services, scripts) are not covered (RN-12).
+     */
+    const assertNonzeroSale = (context) => {
+        const { newRecord } = context;
+
+        if (runtime.executionContext !== runtime.ContextType.USER_INTERFACE) return;
+        if (!nonzeroRules.isSupportedRecordType(newRecord.type)) return;
+
+        const lineCount = newRecord.getLineCount({ sublistId: 'item' });
+        const lines = [];
+        for (let i = 0; i < lineCount; i++) {
+            lines.push({
+                line: i + 1,
+                itemType: newRecord.getSublistValue({ sublistId: 'item', fieldId: 'itemtype', line: i }),
+                rate: newRecord.getSublistValue({ sublistId: 'item', fieldId: 'rate', line: i }),
+                amount: newRecord.getSublistValue({ sublistId: 'item', fieldId: 'amount', line: i })
+            });
+        }
+
+        const totals = {};
+        nonzeroRules.HEADER_TOTAL_FIELDS.forEach((fieldId) => {
+            try {
+                totals[fieldId] = newRecord.getValue({ fieldId });
+            } catch (e) {
+                log.error({ title: `[CM_ERROR] assertNonzeroSale - ${fieldId} no legible`, details: e.message });
+            }
+        });
+
+        const zeroLines = nonzeroRules.findZeroValueLines(lines);
+        const zeroHeaderFields = nonzeroRules.findZeroHeaderTotals(totals);
+
+        log.debug({
+            title: '[CM_DEBUG] assertNonzeroSale',
+            details: `recordType=${newRecord.type} | id=${newRecord.id || ''} | evento=${context.type} | lineas=${lineCount}`
+                + ` | itemtypes=${JSON.stringify(lines.map((l) => l.itemType))} | subtotal=${JSON.stringify(totals.subtotal)}`
+                + ` | total=${JSON.stringify(totals.total)} | lineasEnCero=${JSON.stringify(zeroLines)} | totalesEnCero=${JSON.stringify(zeroHeaderFields)}`
+        });
+
+        if (!zeroLines.length && !zeroHeaderFields.length) return;
+
+        log.audit({
+            title: '[CM_WARN] assertNonzeroSale - guardado bloqueado',
+            details: `recordType=${newRecord.type} | id=${newRecord.id || ''} | lineasEnCero=${JSON.stringify(zeroLines)} | totalesEnCero=${JSON.stringify(zeroHeaderFields)}`
+        });
+        throw error.create({
+            name: 'ERR_VENTA_MONTO_CERO',
+            message: nonzeroRules.buildZeroSaleMessage({ lines: zeroLines, headerFields: zeroHeaderFields }),
+            notifyOff: true
+        });
     };
 
     const isEmptyValue = (value) => value === null || value === undefined || value === '' ||
@@ -498,6 +554,10 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/ui/serverWidget', './
 
         // General Invoice line lock guard: outside the try below so its error is not re-wrapped as ERR_SISTEMA_MARGENES.
         assertInvoiceLinesUnchanged(context);
+
+        // Horizontal nonzero-sale rule (Slice 5.1): every form, normal and special; before the special-form early
+        // return and outside the margin try/catch so ERR_VENTA_MONTO_CERO is not re-wrapped.
+        assertNonzeroSale(context);
 
         // Special Quotations forms (Slice 3): after the Invoice line lock guard, outside the margin try/catch so
         // the error names are preserved. No margin or line-consistency validation; subsidiary customers rejected.
