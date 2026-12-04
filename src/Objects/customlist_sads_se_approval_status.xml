@@ -1,0 +1,19 @@
+<customlist scriptid="customlist_sads_se_approval_status">
+  <description>Special Estimates approval status (Slice 7.1). Values are matched by name in UE_Margin_System_Keeper.js; do not rename them.</description>
+  <isinactive>F</isinactive>
+  <ismatrixoption>F</ismatrixoption>
+  <isordered>T</isordered>
+  <name>Aprobación Cotiz. Especial</name>
+  <customvalues>
+    <customvalue scriptid="val_sads_se_pending">
+      <abbreviation>P</abbreviation>
+      <isinactive>F</isinactive>
+      <value>Pendiente</value>
+    </customvalue>
+    <customvalue scriptid="val_sads_se_approved">
+      <abbreviation>A</abbreviation>
+      <isinactive>F</isinactive>
+      <value>Aprobada</value>
+    </customvalue>
+  </customvalues>
+</customlist>

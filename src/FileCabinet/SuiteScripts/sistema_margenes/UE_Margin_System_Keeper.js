@@ -11,7 +11,7 @@
  * @RiotID - ares98
  */
 
-define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/ui/serverWidget', './CM_Margin_System_Core', './CM_Nonzero_Sale_Rules'], (search, runtime, error, record, serverWidget, core, nonzeroRules) => {
+define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/ui/serverWidget', './CM_Margin_System_Core', './CM_Nonzero_Sale_Rules', './Sistema_cotizaciones_especiales/domain/SE_Approval_Rules'], (search, runtime, error, record, serverWidget, core, nonzeroRules, approvalRules) => {
 
     /**
      * Item-sublist columns shown read-only on Sales-Order-created Invoices.
@@ -336,6 +336,96 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/ui/serverWidget', './
         }
     };
 
+    /** Internal ids of the approval list values, resolved by name once per execution. */
+    const estimateStatusIdCache = {};
+
+    /**
+     * Internal id of a value of `customlist_sads_se_approval_status`, searched by name (the list ids are assigned by
+     * the account, so none is hard-coded). Returns '' when it cannot be resolved; '' reads as pending.
+     * @param {string} statusName - `Pendiente` or `Aprobada`.
+     * @returns {string}
+     */
+    const resolveEstimateStatusId = (statusName) => {
+        if (Object.prototype.hasOwnProperty.call(estimateStatusIdCache, statusName)) return estimateStatusIdCache[statusName];
+        let id = '';
+        try {
+            const results = search.create({
+                type: approvalRules.ESTIMATE_APPROVAL_LIST,
+                filters: [['name', 'is', statusName]],
+                columns: ['internalid']
+            }).run().getRange({ start: 0, end: 1 });
+            id = results.length ? String(results[0].id) : '';
+        } catch (e) {
+            log.error({ title: '[CM_ERROR] resolveEstimateStatusId', details: `${statusName} | ${e.message}` });
+        }
+        if (!id) log.error({ title: '[CM_ERROR] resolveEstimateStatusId - valor no encontrado', details: statusName });
+        estimateStatusIdCache[statusName] = id;
+        return id;
+    };
+
+    /**
+     * Special Quotations approval state on save (Slice 7.1, RN-05/RN-07/RN-08), UI only, special forms only:
+     * Estimate 384 → custom field to `Pendiente` on create, edit and inline edit (empty also reads as pending);
+     * Sales Order 386 → native `orderstatus` `A` on create (approval not inherited) and on edit/inline edit from
+     * `A`/`B`; any later status blocks the edit (ERR_OV_ESPECIAL_NO_EDITABLE). The approval action is Slice 7.2 and
+     * runs outside the UI context, so it never resets the state. Native APPROVE events are not handled here.
+     * Must run outside the margin try/catch.
+     * @param {Object} context - User Event context.
+     */
+    const applySpecialApprovalState = (context) => {
+        if (runtime.executionContext !== runtime.ContextType.USER_INTERFACE) return;
+
+        const { newRecord, oldRecord } = context;
+        const eventType = context.type;
+
+        if (newRecord.type === 'estimate') {
+            const decision = approvalRules.decideEstimateStatusOnSave({ eventType });
+            if (decision.action !== 'set') return;
+            const statusId = resolveEstimateStatusId(decision.status);
+            newRecord.setValue({ fieldId: approvalRules.ESTIMATE_APPROVAL_FIELD, value: statusId });
+            log.audit({
+                title: '[CM_DEBUG] applySpecialApprovalState - cotización',
+                details: `id=${newRecord.id || ''} | evento=${eventType} | estado=${decision.status} | valor=${JSON.stringify(statusId)}`
+            });
+            return;
+        }
+
+        if (newRecord.type === 'salesorder') {
+            const previousStatus = eventType === approvalRules.EVENT.CREATE || !oldRecord
+                ? ''
+                : oldRecord.getValue({ fieldId: 'orderstatus' });
+            const decision = approvalRules.decideSalesOrderStatusOnSave({ eventType, previousStatus });
+            if (decision.action === 'block') {
+                log.audit({ title: '[CM_WARN] applySpecialApprovalState - OV no editable', details: `id=${newRecord.id} | evento=${eventType} | orderstatus=${previousStatus}` });
+                throw error.create({
+                    name: 'ERR_OV_ESPECIAL_NO_EDITABLE',
+                    message: `Esta Orden de Venta especial ya tiene cumplimiento o facturación (estado ${previousStatus}). No se permite editarla.`,
+                    notifyOff: true
+                });
+            }
+            if (decision.action !== 'set') return;
+            newRecord.setValue({ fieldId: 'orderstatus', value: decision.status });
+            log.audit({
+                title: '[CM_DEBUG] applySpecialApprovalState - orden de venta',
+                details: `id=${newRecord.id || ''} | evento=${eventType} | orderstatusAnterior=${JSON.stringify(previousStatus)} | orderstatus=${decision.status}`
+            });
+        }
+    };
+
+    /**
+     * Inline edit (XEDIT) from a list in the UI: `newRecord` holds only the changed fields, so the special form is
+     * read from `oldRecord`. Only the approval reset applies here (Slice 7.1); no other rule runs on XEDIT.
+     * @param {Object} context - User Event context.
+     */
+    const handleSpecialInlineEdit = (context) => {
+        const { newRecord, oldRecord } = context;
+        if (!oldRecord) return;
+        if (runtime.executionContext !== runtime.ContextType.USER_INTERFACE) return;
+        const isSpecial = core.isSpecialQuotationForm({ recordType: newRecord.type, formId: readBodyValue(oldRecord, 'customform') });
+        log.debug({ title: '[CM_DEBUG] handleSpecialInlineEdit', details: `recordType=${newRecord.type} | id=${newRecord.id} | especial=${isSpecial}` });
+        if (isSpecial) applySpecialApprovalState(context);
+    };
+
     /**
      * Special Estimate VIEW: only the native Sales Order conversion stays, regardless of freight term.
      * UI affordance only; server-side rules remain the authority.
@@ -547,6 +637,12 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/ui/serverWidget', './
      * Guardián Final: Validación en cascada antes de guardar en Base de Datos.
      */
     const beforeSubmit = (context) => {
+        // Inline edit from a list (Slice 7.1): only the Special Quotations approval reset applies.
+        if (context.type === context.UserEventType.XEDIT) {
+            handleSpecialInlineEdit(context);
+            return;
+        }
+
         // Solo validamos cuando se crea o se edita la transacción
         if (context.type !== context.UserEventType.CREATE && context.type !== context.UserEventType.EDIT) return;
 
@@ -565,6 +661,7 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/ui/serverWidget', './
         syncSpecialFlag(newRecord, isSpecial);
         if (isSpecial) {
             assertSpecialFormCustomerAllowed(newRecord);
+            applySpecialApprovalState(context);
             log.debug(`[CM_DEBUG] beforeSubmit: formulario especial (${context.type}) validado. Se omite la validación del sistema de márgenes.`);
             return;
         }
