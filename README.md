@@ -2,7 +2,7 @@
 
 NetSuite SuiteCloud Development Framework (SDF) project that controls margin discounts, cutting surcharges and intercompany pricing on sales transactions (`estimate`, `salesorder`, `invoice`, `cashsale`), and locks the item lines of Invoices created from a Sales Order (UI only, §2.7).
 
-In progress: the Special Quotations System (special Estimate, Sales Order and Invoice forms with approval flow), delivered in 9 slices under `planes/Cotizaciones_especiales/`. Slices 2 (Invoice item-line lock), 3 (margin bypass on special forms), 4 (Custom/zero starting price, §2.9), 5 (nonzero-sale rule, §2.10) 7.1 (approval state, §2.11) and 7.2 (approval action, §2.12) are implemented; Slice 6 closed without code; slices 7.3, 8 and 9 are not in the code yet.
+In progress: the Special Quotations System (special Estimate, Sales Order and Invoice forms with approval flow), delivered in 9 slices under `planes/Cotizaciones_especiales/`. Slices 2 (Invoice item-line lock), 3 (margin bypass on special forms), 4 (Custom/zero starting price, §2.9), 5 (nonzero-sale rule, §2.10) 7.1 (approval state, §2.11), 7.2 (approval action, §2.12) and 7.3 (transform-only origin, §2.13) are implemented; Slice 6 closed without code; slices 8 and 9 are not in the code yet.
 
 Agent rules and task routing: see `AGENTS.md`. This file is the detailed reference; read only the section you need.
 
@@ -219,6 +219,18 @@ Verified by the requester (2026-12-04): the native Sales Order Approve button is
 
 Account test results (requester, 2026-12-04): all 8 cases passed — listed user approves Estimate 384 (`Aprobada`) and Sales Order 386 (Pending Fulfillment, native Approve button hidden); unlisted user sees no button and the Suitelet URL answers "No está autorizado"; approved record shows no button and the URL answers "no está pendiente"; native approval of a special 386 blocked (`ERR_OV_ESPECIAL_APROBACION_NATIVA`), normal Sales Order approves; malformed JSON blocks every approval; editing an approved record resets it to pending; normal forms unchanged. Fixes during the test: button handler as function expression (NetSuite appends `()`); confirmation-page total formatted as currency (`N/format`, e.g. `$1,740.00`).
 
+### 2.13 Special Quotations: transform-only origin (Slice 7.3)
+RN-15. On CREATE in the UI, a special record must come from the right special source:
+
+| Special record | Required `createdfrom` | Rejected |
+|---|---|---|
+| Sales Order 386 | Estimate on form 384 | New with form 386, Make Copy (no `createdfrom`), Estimate on another form, any other source type |
+| Invoice 385 | Sales Order on form 386 | New with form 385, Make Copy, Sales Order on another form, Estimate (also when its hidden Create Invoice button is bypassed by URL) |
+
+Implementation: pure rules `Sistema_cotizaciones_especiales/domain/SE_Origin_Rules.js` (`decideOrigin`, `buildOriginMessage`); UE `assertSpecialOrigin` in the special-form branch of `beforeLoad` (error page before data entry) and of `beforeSubmit` (authority, after `assertSpecialFormCustomerAllowed`, before `applySpecialApprovalState`). Source read with one `lookupFields` on `transaction`: `recordtype`, `customform` and the flag `custbody_sads_is_special_frm` (special if the form or the flag says so). Errors: `ERR_ESPECIAL_ORIGEN_INVALIDO`; lookup failure fails closed with `ERR_ESPECIAL_ORIGEN_NO_VERIFICADO`. In `beforeLoad`, a transform request (`transform` URL parameter) whose `createdfrom` is not readable yet is let through to `beforeSubmit`. Approval of the source is not checked here (Slice 8). UI only (requester decision, 2026-12-04): CSV, web services and scripts can still create a special Sales Order or Invoice directly (accepted risk).
+
+Account test (2026-12-05, 7/7 cases passed): Estimate 384 → Sales Order 386 and Sales Order 386 → Invoice 385 transforms open and save; new Sales Order 386 and new Invoice 385 are rejected; Make Copy of a 386 and of a 385 is rejected; normal forms unchanged. Not established by the test: whether `beforeLoad` read `createdfrom` directly or took the `transform` parameter fallback (check the `assertSpecialOrigin` log), and whether Make Copy stops at load or at save.
+
 ---
 
 ## 3. Formulas
@@ -282,12 +294,13 @@ Imports: `N/search`, `N/runtime`, `N/error`, `N/record`, `N/url`, `N/ui/serverWi
 | `assertNonzeroSale` | `beforeSubmit` CREATE / EDIT, UI context, all forms | Blocks zero-value sellable lines and zero `subtotal`/`total` (`ERR_VENTA_MONTO_CERO`, §2.10); runs before the special-form early return | 0 |
 | `assertSpecialFormCustomerAllowed` | `beforeSubmit`, special forms | Blocks subsidiary customers (`ERR_COTIZACION_ESPECIAL_SUBSIDIARIA`; fail closed `ERR_COTIZACION_ESPECIAL_CLIENTE_NO_VERIFICADO`) | 1 lookup |
 | `applySpecialApprovalState` | `beforeSubmit` CREATE / EDIT, UI context, special Estimate/Sales Order | Estimate → `Pendiente`; Sales Order → `orderstatus` `A`, or `ERR_OV_ESPECIAL_NO_EDITABLE` past `B` (§2.11) | 1 list search per execution (Estimate) |
+| `assertSpecialOrigin` | `beforeLoad` and `beforeSubmit` CREATE, special Sales Order/Invoice, UI | Source must be a special Estimate (SO) / special Sales Order (Invoice); `ERR_ESPECIAL_ORIGEN_INVALIDO`, fail closed `ERR_ESPECIAL_ORIGEN_NO_VERIFICADO` (§2.13) | 1 lookup |
 | `applySpecialApprovalButtons` | `beforeLoad` VIEW, special Estimate/Sales Order, UI | Removes native `approve` on the Sales Order; adds `Aprobar` for pending records and authorized users (§2.12) | 1 list search (Estimate) or 0–1 lookup (Sales Order) + company preferences load |
 | `assertNoNativeSpecialApproval` | `beforeSubmit` APPROVE, Sales Order, UI | Special form → `ERR_OV_ESPECIAL_APROBACION_NATIVA` (§2.12) | 0–1 lookup |
 | `handleSpecialInlineEdit` | `beforeSubmit` XEDIT, UI context | Special form from `oldRecord`; calls `applySpecialApprovalState`; the rest of `beforeSubmit` is skipped on XEDIT | 0–1 |
 | `beforeSubmit` | CREATE / EDIT | First `assertInvoiceLinesUnchanged` (outside the `try/catch`); then customer lookup (limit + intercompany flag); validates `core.isLineAmountConsistent` per priced line (subsidiary included); skips margin hierarchy if subsidiary, otherwise inline hierarchy validation per line | 1 lookup |
 
-Errors thrown: `ERR_FACTURA_LINEAS_BLOQUEADAS` (Invoice line lock, EDIT), `ERR_VENTA_MONTO_CERO` (nonzero-sale rule, all forms), `ERR_COTIZACION_ESPECIAL_SUBSIDIARIA` and `ERR_COTIZACION_ESPECIAL_CLIENTE_NO_VERIFICADO` and `ERR_OV_ESPECIAL_NO_EDITABLE` and `ERR_OV_ESPECIAL_APROBACION_NATIVA` (special forms), `ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`, `ERR_CAPACIDAD_ARTICULO_EXCEDIDA`, `ERR_LIMITE_CLIENTE_EXCEDIDO`, `ERR_LIMITE_USUARIO_EXCEDIDO`; any other exception is wrapped as `ERR_SISTEMA_MARGENES`.
+Errors thrown: `ERR_FACTURA_LINEAS_BLOQUEADAS` (Invoice line lock, EDIT), `ERR_VENTA_MONTO_CERO` (nonzero-sale rule, all forms), `ERR_COTIZACION_ESPECIAL_SUBSIDIARIA` and `ERR_COTIZACION_ESPECIAL_CLIENTE_NO_VERIFICADO` and `ERR_OV_ESPECIAL_NO_EDITABLE`, `ERR_OV_ESPECIAL_APROBACION_NATIVA`, `ERR_ESPECIAL_ORIGEN_INVALIDO` and `ERR_ESPECIAL_ORIGEN_NO_VERIFICADO` (special forms), `ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`, `ERR_CAPACIDAD_ARTICULO_EXCEDIDA`, `ERR_LIMITE_CLIENTE_EXCEDIDO`, `ERR_LIMITE_USUARIO_EXCEDIDO`; any other exception is wrapped as `ERR_SISTEMA_MARGENES`.
 
 ### 4.2 `CS_Margin_System.js` — Client Script 2.1
 Imports: `N/ui/dialog`, `N/search`, `N/runtime`, `./CM_Margin_System_Core`, `./CM_Surcharge_System_Core`, `./CM_Nonzero_Sale_Rules`. Entry points: `pageInit`, `fieldChanged`, `postSourcing`, `validateLine`, `validateInsert`, `validateDelete`, `saveRecord`.
@@ -342,6 +355,7 @@ Approval (Slice 7.1/7.2, §2.11, §2.12):
 |---|---|---|
 | `entrypoints/SL_Special_Estimates_Approval.js` | Suitelet 2.1 (`customscript_sl_se_approval`) | GET confirmation, POST approval; full server re-check on both |
 | `domain/SE_Approval_Rules.js` | Custom Module 2.1, no `N/*` | Save-state rules (7.1), `parseApproverIds`, `canApprove`, `isPendingApproval`, `approvedStateFor`, constants `APPROVERS_PARAMETER`, `APPROVAL_SUITELET` |
+| `domain/SE_Origin_Rules.js` | Custom Module 2.1, no `N/*` | Slice 7.3 origin rule: `REQUIRED_SOURCE_TYPE`, `requiresOrigin`, `decideOrigin`, `buildOriginMessage` (§2.13) |
 | `infrastructure/SE_Approval_Gateway.js` | Custom Module 2.1 (`N/search`, `N/runtime`, `N/config`) | `readApproverParameter`, `evaluateCurrentUser`, `resolveEstimateStatusId`; every read fails closed |
 
 ### 4.8 `CM_Nonzero_Sale_Rules.js` — Custom Module 2.1
@@ -489,3 +503,4 @@ suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/CS_Margin_System.
 | 2026-12-02 | Slice 6/9 closed without code: transforms keep price level, rate and amount natively (384 → 386 and 386 → 385 verified) and the special form by account configuration (§6); approval inheritance moved to Slice 7; K6 closed (no freight-term field on special forms, manual lock on the normal Invoice form, subsidiary re-pricing path accepted as a risk) |
 | 2026-12-04 | Special Quotations slice 7.1 (slice 7/9): approval state on special forms — Estimate 384 field `custbody_sads_se_approval_status` (new list `customlist_sads_se_approval_status`), Sales Order 386 native `orderstatus`; every UI save (incl. XEDIT) resets to pending; 386 past Pending Fulfillment not editable (`ERR_OV_ESPECIAL_NO_EDITABLE`); deployed in two passes and account-tested (7/7 cases) — §2.11 |
 | 2026-12-04 | Special Quotations slice 7.2 (slice 7/9): approval Suitelet `customscript_sl_se_approval` (confirmation page, server re-check, Estimate → `Aprobada`, Sales Order → `orderstatus` `B`), `Aprobar` button for authorized users, native Sales Order approval removed and blocked on special forms (`ERR_OV_ESPECIAL_APROBACION_NATIVA`); approvers: only users in the strict JSON parameter `custscript_sads_se_approvers` (Administrator criterion removed by the requester); deployed and account-tested (8/8 cases) — §2.12 |
+| 2026-12-04 | Special Quotations slice 7.3 (slice 7/9): special Sales Order 386 only from a special Estimate 384 and special Invoice 385 only from a special Sales Order 386 (UE `assertSpecialOrigin` in `beforeLoad` and `beforeSubmit` CREATE, UI only; direct creation and Make Copy rejected; `ERR_ESPECIAL_ORIGEN_INVALIDO`, `ERR_ESPECIAL_ORIGEN_NO_VERIFICADO`); deployed and account-tested (7/7 cases) — §2.13 |

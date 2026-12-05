@@ -11,7 +11,7 @@
  * @RiotID - ares98
  */
 
-define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/url', 'N/ui/serverWidget', './CM_Margin_System_Core', './CM_Nonzero_Sale_Rules', './Sistema_cotizaciones_especiales/domain/SE_Approval_Rules', './Sistema_cotizaciones_especiales/infrastructure/SE_Approval_Gateway'], (search, runtime, error, record, url, serverWidget, core, nonzeroRules, approvalRules, approvalGateway) => {
+define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/url', 'N/ui/serverWidget', './CM_Margin_System_Core', './CM_Nonzero_Sale_Rules', './Sistema_cotizaciones_especiales/domain/SE_Approval_Rules', './Sistema_cotizaciones_especiales/infrastructure/SE_Approval_Gateway', './Sistema_cotizaciones_especiales/domain/SE_Origin_Rules'], (search, runtime, error, record, url, serverWidget, core, nonzeroRules, approvalRules, approvalGateway, originRules) => {
 
     /**
      * Item-sublist columns shown read-only on Sales-Order-created Invoices.
@@ -334,6 +334,63 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/url', 'N/ui/serverWid
                 notifyOff: true
             });
         }
+    };
+
+    /**
+     * Special Quotations origin rule (Slice 7.3, RN-15), UI only, CREATE only: a special Sales Order (386) must be
+     * created by transforming a special Estimate (384) and a special Invoice (385) by transforming a special Sales
+     * Order (386). Direct creation and "Make Copy" (no `createdfrom`) are rejected, as are other sources.
+     * Source checked by one lookup: `recordtype`, `customform` and the script-written flag (special if either the
+     * form or the flag says so). Lookup failure fails closed. Called from beforeLoad (early error page) and
+     * beforeSubmit (authority). In beforeLoad, a transform request whose `createdfrom` is not yet readable is let
+     * through and left to beforeSubmit. Must run outside the margin try/catch.
+     * @param {Object} context - User Event context.
+     * @param {'beforeLoad'|'beforeSubmit'} stage
+     */
+    const assertSpecialOrigin = (context, stage) => {
+        const { newRecord } = context;
+        if (context.type !== context.UserEventType.CREATE) return;
+        if (!originRules.requiresOrigin(newRecord.type)) return;
+        if (runtime.executionContext !== runtime.ContextType.USER_INTERFACE) return;
+
+        const createdFrom = readBodyValue(newRecord, 'createdfrom');
+        const params = (context.request && context.request.parameters) || {};
+        if (!createdFrom && stage === 'beforeLoad' && params.transform) {
+            log.debug({ title: '[CM_DEBUG] assertSpecialOrigin - transformación sin createdfrom en beforeLoad', details: `${newRecord.type} | transform=${params.transform} | id=${params.id || ''}` });
+            return;
+        }
+
+        const input = { recordType: newRecord.type, createdFrom };
+        if (createdFrom) {
+            try {
+                const source = search.lookupFields({
+                    type: 'transaction',
+                    id: createdFrom,
+                    columns: ['recordtype', 'customform', core.SPECIAL_FORM_FLAG_FIELD]
+                });
+                input.sourceType = source.recordtype;
+                input.sourceIsSpecial = core.isSpecialQuotationForm({ recordType: source.recordtype, formId: source.customform })
+                    || source[core.SPECIAL_FORM_FLAG_FIELD] === true;
+                input.sourceForm = source.customform;
+            } catch (e) {
+                log.error({ title: '[CM_ERROR] assertSpecialOrigin - origen no legible', details: `createdfrom=${createdFrom} | ${e.message}` });
+                input.sourceLookupFailed = true;
+            }
+        }
+
+        const decision = originRules.decideOrigin(input);
+        log.debug({
+            title: `[CM_DEBUG] assertSpecialOrigin (${stage})`,
+            details: `${newRecord.type} | createdfrom=${JSON.stringify(createdFrom)} | origen=${input.sourceType || ''} | form=${JSON.stringify(input.sourceForm)} | especial=${input.sourceIsSpecial} | ${decision.reason}`
+        });
+        if (decision.allowed) return;
+
+        log.audit({ title: '[CM_WARN] assertSpecialOrigin - bloqueada', details: `${newRecord.type} | etapa=${stage} | motivo=${decision.reason} | createdfrom=${JSON.stringify(createdFrom)} | usuario=${runtime.getCurrentUser().id}` });
+        throw error.create({
+            name: decision.reason === 'unverified' ? 'ERR_ESPECIAL_ORIGEN_NO_VERIFICADO' : 'ERR_ESPECIAL_ORIGEN_INVALIDO',
+            message: originRules.buildOriginMessage(newRecord.type, decision.reason),
+            notifyOff: true
+        });
     };
 
     /** Internal ids of the approval list values, resolved by name once per execution. */
@@ -696,6 +753,8 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/url', 'N/ui/serverWid
                 hideSpecialEstimateButtons(context);
                 applySpecialApprovalButtons(context);
             }
+            // Slice 7.3: direct creation of a special Sales Order / Invoice stops at load (error page).
+            assertSpecialOrigin(context, 'beforeLoad');
             return;
         }
 
@@ -784,6 +843,7 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/url', 'N/ui/serverWid
         syncSpecialFlag(newRecord, isSpecial);
         if (isSpecial) {
             assertSpecialFormCustomerAllowed(newRecord);
+            assertSpecialOrigin(context, 'beforeSubmit');
             applySpecialApprovalState(context);
             log.debug(`[CM_DEBUG] beforeSubmit: formulario especial (${context.type}) validado. Se omite la validación del sistema de márgenes.`);
             return;
