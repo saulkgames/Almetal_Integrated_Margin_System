@@ -343,7 +343,9 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/url', 'N/ui/serverWid
      * Source checked by one lookup: `recordtype`, `customform` and the script-written flag (special if either the
      * form or the flag says so). Lookup failure fails closed. Called from beforeLoad (early error page) and
      * beforeSubmit (authority). In beforeLoad, a transform request whose `createdfrom` is not yet readable is let
-     * through and left to beforeSubmit. Must run outside the margin try/catch.
+     * through and left to beforeSubmit. Slice 8 (RN-09): a valid special source must also be approved
+     * (`readSourcePending`); a pending source is rejected with ERR_ESPECIAL_ORIGEN_PENDIENTE.
+     * Must run outside the margin try/catch.
      * @param {Object} context - User Event context.
      * @param {'beforeLoad'|'beforeSubmit'} stage
      */
@@ -378,16 +380,24 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/url', 'N/ui/serverWid
             }
         }
 
-        const decision = originRules.decideOrigin(input);
+        let decision = originRules.decideOrigin(input);
+        if (decision.allowed && decision.reason === 'ok') {
+            const pending = readSourcePending(input.sourceType, createdFrom);
+            input.sourceIsPending = pending.pending;
+            if (pending.failed) input.sourceLookupFailed = true;
+            decision = originRules.decideOrigin(input);
+        }
         log.debug({
             title: `[CM_DEBUG] assertSpecialOrigin (${stage})`,
-            details: `${newRecord.type} | createdfrom=${JSON.stringify(createdFrom)} | origen=${input.sourceType || ''} | form=${JSON.stringify(input.sourceForm)} | especial=${input.sourceIsSpecial} | ${decision.reason}`
+            details: `${newRecord.type} | createdfrom=${JSON.stringify(createdFrom)} | origen=${input.sourceType || ''} | form=${JSON.stringify(input.sourceForm)} | especial=${input.sourceIsSpecial} | pendiente=${input.sourceIsPending} | ${decision.reason}`
         });
         if (decision.allowed) return;
 
         log.audit({ title: '[CM_WARN] assertSpecialOrigin - bloqueada', details: `${newRecord.type} | etapa=${stage} | motivo=${decision.reason} | createdfrom=${JSON.stringify(createdFrom)} | usuario=${runtime.getCurrentUser().id}` });
+        const errorName = { unverified: 'ERR_ESPECIAL_ORIGEN_NO_VERIFICADO', source_pending: 'ERR_ESPECIAL_ORIGEN_PENDIENTE' }[decision.reason]
+            || 'ERR_ESPECIAL_ORIGEN_INVALIDO';
         throw error.create({
-            name: decision.reason === 'unverified' ? 'ERR_ESPECIAL_ORIGEN_NO_VERIFICADO' : 'ERR_ESPECIAL_ORIGEN_INVALIDO',
+            name: errorName,
             message: originRules.buildOriginMessage(newRecord.type, decision.reason),
             notifyOff: true
         });
@@ -481,6 +491,43 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/url', 'N/ui/serverWid
         const isSpecial = core.isSpecialQuotationForm({ recordType: newRecord.type, formId: readBodyValue(oldRecord, 'customform') });
         log.debug({ title: '[CM_DEBUG] handleSpecialInlineEdit', details: `recordType=${newRecord.type} | id=${newRecord.id} | especial=${isSpecial}` });
         if (isSpecial) applySpecialApprovalState(context);
+    };
+
+    /** First value of a lookupFields select/list result (array of {value, text}) or the scalar itself. */
+    const lookupValue = (raw) => (Array.isArray(raw) ? (raw.length ? raw[0].value : '') : raw);
+
+    /**
+     * Approval state of a special transform source (Slice 8, RN-09), read by lookup.
+     * Estimate: approval field vs the `Aprobada` list id (empty or unresolved reads as pending); lookup failure fails
+     * closed (`failed`). Sales Order: `statusref` = `pendingApproval`; lookup failure is only logged (fails open:
+     * NetSuite itself does not bill a Sales Order pending approval — inference, not verified in the account).
+     * @param {string} sourceType - `estimate` or `salesorder`.
+     * @param {string|number} sourceId
+     * @returns {{pending: boolean, failed: boolean}}
+     */
+    const readSourcePending = (sourceType, sourceId) => {
+        if (sourceType === 'estimate') {
+            try {
+                const raw = search.lookupFields({ type: 'estimate', id: sourceId, columns: [approvalRules.ESTIMATE_APPROVAL_FIELD] })[approvalRules.ESTIMATE_APPROVAL_FIELD];
+                const approvedId = resolveEstimateStatusId(approvalRules.ESTIMATE_STATUS.APPROVED);
+                const value = String(lookupValue(raw) || '');
+                return { pending: !(approvedId && value === approvedId), failed: false };
+            } catch (e) {
+                log.error({ title: '[CM_ERROR] readSourcePending - cotización', details: `id=${sourceId} | ${e.message}` });
+                return { pending: true, failed: true };
+            }
+        }
+        if (sourceType === 'salesorder') {
+            try {
+                const ref = String(lookupValue(search.lookupFields({ type: 'salesorder', id: sourceId, columns: ['statusref'] }).statusref) || '');
+                log.debug({ title: '[CM_DEBUG] readSourcePending - orden de venta', details: `id=${sourceId} | statusref=${JSON.stringify(ref)}` });
+                return { pending: ref === 'pendingApproval', failed: false };
+            } catch (e) {
+                log.error({ title: '[CM_ERROR] readSourcePending - orden de venta (se permite)', details: `id=${sourceId} | ${e.message}` });
+                return { pending: false, failed: false };
+            }
+        }
+        return { pending: false, failed: false };
     };
 
     /**
@@ -597,6 +644,24 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/url', 'N/ui/serverWid
             message: 'Las Órdenes de Venta especiales se aprueban solo con el botón "Aprobar" del sistema de cotizaciones especiales.',
             notifyOff: true
         });
+    };
+
+    /**
+     * Pending special Estimate VIEW (Slice 8, RN-09, UI affordance only; `assertSpecialOrigin` is the authority):
+     * removes the native `createsalesord` until the Estimate is approved. Sales Order: no change (NetSuite shows no
+     * billing button while pending — inference). Delete, void and cancel are not restricted (requester, 2026-12-05).
+     */
+    const hideSpecialPendingTransformButtons = (context) => {
+        const { newRecord, form } = context;
+        if (!form || !newRecord.id || newRecord.type !== 'estimate') return;
+        if (runtime.executionContext !== runtime.ContextType.USER_INTERFACE) return;
+        try {
+            if (!isSpecialRecordPending(newRecord)) return;
+            form.removeButton({ id: 'createsalesord' });
+            log.debug({ title: '[CM_DEBUG] hideSpecialPendingTransformButtons', details: `estimate ${newRecord.id} | createsalesord removido (pendiente)` });
+        } catch (e) {
+            log.error({ title: '[CM_ERROR] hideSpecialPendingTransformButtons', details: e.message });
+        }
     };
 
     /**
@@ -752,6 +817,8 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/url', 'N/ui/serverWid
             if (context.type === context.UserEventType.VIEW) {
                 hideSpecialEstimateButtons(context);
                 applySpecialApprovalButtons(context);
+                // Slice 8: a pending special Estimate cannot be transformed.
+                hideSpecialPendingTransformButtons(context);
             }
             // Slice 7.3: direct creation of a special Sales Order / Invoice stops at load (error page).
             assertSpecialOrigin(context, 'beforeLoad');

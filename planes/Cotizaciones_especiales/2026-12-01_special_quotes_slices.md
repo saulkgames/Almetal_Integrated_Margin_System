@@ -198,14 +198,14 @@ The existing margin User Event and Client Script are used instead of new scripts
 
 ### Tasks
 
-- Block transform, delete, and void for pending special Estimates and Sales Orders in the supported NetSuite UI flow.
+- Block transform of pending special Estimates and Sales Orders to their special target in the supported NetSuite UI flow.
 - Preserve the Estimate → Sales Order → Invoice path for approved transactions.
-- Hide the pending Anular button using the verified platform button identifier.
+- Amended by the requester (2026-12-05): delete and void (Anular) of pending special records are not restricted; Cancel Order stays native.
 - Ensure any server-side guard is limited to the agreed UI execution context; non-UI channels remain out of scope.
 
 ### Acceptance
 
-- Pending special Estimates/Sales Orders cannot transform, delete, or void in the supported UI flow.
+- Pending special Estimates/Sales Orders cannot transform to their special target in the supported UI flow (delete/void not restricted, requester 2026-12-05).
 - Approved Estimate → Sales Order and approved Sales Order → Invoice paths remain available.
 - The general Invoice item-line lock remains active on all Sales-Order-created Invoices, including special forms.
 

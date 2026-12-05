@@ -183,7 +183,7 @@ Do not invent internal IDs. Resolve required IDs from the live account or the SD
 - **RN-06:** One approval by a user in the configured JSON list is sufficient (amended 2026-12-04: no Administrator exception). Self-approval is allowed.
 - **RN-07:** Editing an approved special Estimate or Sales Order resets approval to pending. Editing an already-pending special Estimate or Sales Order keeps it pending.
 - **RN-08:** Transformations preserve the source line's entered price level, rate, and amount. Approval status and approval evidence are not inherited to a transformed special Sales Order. An Invoice transformed from an approved Sales Order relies on the source Sales Order approval.
-- **RN-09:** Pending special Estimates and Sales Orders cannot be transformed, deleted, or voided. The Estimate path allows only Sales Order; an approved Sales Order may transform to Invoice.
+- **RN-09 (amended 2026-12-05):** Pending special Estimates and Sales Orders cannot be transformed to their special target; delete and void are not restricted (requester decision). The Estimate path allows only Sales Order; an approved Sales Order may transform to Invoice.
 - **RN-10:** A transformed special Sales Order requires its own approval before transforming to Invoice. An Invoice from an approved Sales Order does not require another approval.
 - **RN-11:** Parse the approver parameter as JSON only. Reject malformed JSON, non-array values, blank entries, or invalid user IDs; do not fall back to CSV.
 - **RN-12:** Initial enforcement is UI-only. Non-UI creation/update paths are explicitly out of scope.
