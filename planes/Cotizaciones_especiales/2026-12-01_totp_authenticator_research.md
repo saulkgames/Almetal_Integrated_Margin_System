@@ -33,7 +33,7 @@ The app's login code and the NetSuite user's password are separate credentials. 
 
 ### Approval
 
-- Confirm the current user is an Administrator or appears in the configured approver list.
+- Confirm the current user appears in the configured approver list (Administrator criterion removed on 2026-12-04).
 - Ask for that user's current TOTP code.
 - Verify it on the server before changing approval status.
 - Record the approver, transaction, time, and result—but never the code or secret.

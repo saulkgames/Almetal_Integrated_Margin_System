@@ -1,0 +1,55 @@
+<suitelet scriptid="customscript_sl_se_approval">
+  <description>Special Quotations, Slice 7.2: approval action for special Estimates (384) and Sales Orders (386). Authorization checked in the script: only users in custscript_sads_se_approvers (no role exception).</description>
+  <isinactive>F</isinactive>
+  <name>SL Special Estimates Approval</name>
+  <notifyadmins>F</notifyadmins>
+  <notifyemails></notifyemails>
+  <notifyowner>T</notifyowner>
+  <notifyuser>F</notifyuser>
+  <scriptfile>[/SuiteScripts/sistema_margenes/Sistema_cotizaciones_especiales/entrypoints/SL_Special_Estimates_Approval.js]</scriptfile>
+  <scriptcustomfields>
+    <scriptcustomfield scriptid="custscript_sads_se_approvers">
+      <accesslevel>2</accesslevel>
+      <aidescription></aidescription>
+      <applyformatting>F</applyformatting>
+      <checkspelling>F</checkspelling>
+      <defaultchecked>F</defaultchecked>
+      <defaultselection></defaultselection>
+      <defaultvalue>["1828"]</defaultvalue>
+      <description>JSON array of employee internal ids (strings) allowed to approve special Estimates and Sales Orders, e.g. ["1828"]. Only listed users can approve; malformed or empty JSON authorizes nobody.</description>
+      <displayheight></displayheight>
+      <displaytype>NORMAL</displaytype>
+      <displaywidth></displaywidth>
+      <dynamicdefault></dynamicdefault>
+      <fieldtype>TEXT</fieldtype>
+      <help></help>
+      <isformula>F</isformula>
+      <ismandatory>F</ismandatory>
+      <label>Aprobadores Cotizaciones Especiales (JSON)</label>
+      <linktext></linktext>
+      <maxlength></maxlength>
+      <maxvalue></maxvalue>
+      <minvalue></minvalue>
+      <onparentdelete></onparentdelete>
+      <searchlevel>2</searchlevel>
+      <selectrecordtype></selectrecordtype>
+      <setting>COMPANY</setting>
+      <storevalue>T</storevalue>
+    </scriptcustomfield>
+  </scriptcustomfields>
+  <scriptdeployments>
+    <scriptdeployment scriptid="customdeploy_sl_se_approval">
+      <allemployees>T</allemployees>
+      <allpartners>F</allpartners>
+      <allroles>T</allroles>
+      <audslctrole></audslctrole>
+      <custscript_sads_se_approvers>["1828"]</custscript_sads_se_approvers>
+      <isdeployed>T</isdeployed>
+      <isonline>F</isonline>
+      <loglevel>DEBUG</loglevel>
+      <runasrole>ADMINISTRATOR</runasrole>
+      <status>RELEASED</status>
+      <title>SL Special Estimates Approval</title>
+    </scriptdeployment>
+  </scriptdeployments>
+</suitelet>

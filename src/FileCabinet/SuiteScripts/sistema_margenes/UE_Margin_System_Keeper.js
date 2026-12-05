@@ -11,7 +11,7 @@
  * @RiotID - ares98
  */
 
-define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/ui/serverWidget', './CM_Margin_System_Core', './CM_Nonzero_Sale_Rules', './Sistema_cotizaciones_especiales/domain/SE_Approval_Rules'], (search, runtime, error, record, serverWidget, core, nonzeroRules, approvalRules) => {
+define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/url', 'N/ui/serverWidget', './CM_Margin_System_Core', './CM_Nonzero_Sale_Rules', './Sistema_cotizaciones_especiales/domain/SE_Approval_Rules', './Sistema_cotizaciones_especiales/infrastructure/SE_Approval_Gateway'], (search, runtime, error, record, url, serverWidget, core, nonzeroRules, approvalRules, approvalGateway) => {
 
     /**
      * Item-sublist columns shown read-only on Sales-Order-created Invoices.
@@ -427,6 +427,122 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/ui/serverWidget', './
     };
 
     /**
+     * Pending state of a special record shown in VIEW (Slice 7.2). Estimate: field value vs the `Aprobada` list id.
+     * Sales Order: `orderstatus`; if it reads empty in VIEW, `statusref` by lookup (`pendingApproval` = `A`).
+     * @returns {boolean}
+     */
+    const isSpecialRecordPending = (newRecord) => {
+        if (newRecord.type === 'estimate') {
+            const approvedId = resolveEstimateStatusId(approvalRules.ESTIMATE_STATUS.APPROVED);
+            const value = String(readBodyValue(newRecord, approvalRules.ESTIMATE_APPROVAL_FIELD) || '');
+            const statusName = approvedId && value === approvedId ? approvalRules.ESTIMATE_STATUS.APPROVED : '';
+            return approvalRules.isPendingApproval({ recordType: 'estimate', estimateStatusName: statusName });
+        }
+        let orderStatus = readBodyValue(newRecord, 'orderstatus');
+        if (!orderStatus && newRecord.id) {
+            try {
+                const ref = search.lookupFields({ type: newRecord.type, id: newRecord.id, columns: ['statusref'] }).statusref;
+                const refValue = Array.isArray(ref) && ref.length ? ref[0].value : ref;
+                orderStatus = refValue === 'pendingApproval' ? approvalRules.SO_STATUS.PENDING_APPROVAL : String(refValue || '');
+            } catch (e) {
+                log.error({ title: '[CM_ERROR] isSpecialRecordPending - statusref', details: e.message });
+            }
+        }
+        return approvalRules.isPendingApproval({ recordType: 'salesorder', orderStatus });
+    };
+
+    /**
+     * Inline click handler for `form.addButton` (no client script module): navigates the current tab to `target`.
+     * NetSuite renders functionName as `onclick="require([], function(){ <functionName>(); }); return false;"`
+     * (verified in the account, 2026-12-04): it appends `()`, so the value must be a function expression. No
+     * semicolons and single quotes only; a URL with quotes, backslashes or angle brackets is rejected.
+     * @param {string} target - URL from `url.resolveScript`.
+     * @returns {string}
+     */
+    const buildRedirectHandler = (target) => {
+        if (/["'\\<>;]/.test(target)) throw new Error(`URL del Suitelet con caracteres no permitidos: ${target}`);
+        return `(function(){window.location.href='${target}'})`;
+    };
+
+    /**
+     * Special Estimate/Sales Order VIEW (Slice 7.2, UI affordance only; the Suitelet is the authority):
+     * removes the native Sales Order Approve button (the only approval path is the Suitelet) and, when the record
+     * is pending and the user is authorized, adds the `Aprobar` button that opens the approval Suitelet.
+     */
+    const applySpecialApprovalButtons = (context) => {
+        const { newRecord, form } = context;
+        if (!form || !newRecord.id || !approvalRules.SUPPORTED_APPROVAL_TYPES.includes(newRecord.type)) return;
+        if (runtime.executionContext !== runtime.ContextType.USER_INTERFACE) return;
+
+        if (newRecord.type === 'salesorder') {
+            try {
+                form.removeButton({ id: 'approve' });
+            } catch (e) {
+                log.error({ title: '[CM_ERROR] applySpecialApprovalButtons - quitar approve nativo', details: e.message });
+            }
+        }
+
+        try {
+            if (!isSpecialRecordPending(newRecord)) return;
+            const auth = approvalGateway.evaluateCurrentUser();
+            log.debug({
+                title: '[CM_DEBUG] applySpecialApprovalButtons',
+                details: `${newRecord.type} ${newRecord.id} | usuario=${auth.userId} | autorizado=${auth.allowed} (${auth.reason})`
+            });
+            if (!auth.allowed) return;
+            const target = url.resolveScript({
+                scriptId: approvalRules.APPROVAL_SUITELET.scriptId,
+                deploymentId: approvalRules.APPROVAL_SUITELET.deploymentId,
+                params: {
+                    [approvalRules.APPROVAL_SUITELET.recordTypeParam]: newRecord.type,
+                    [approvalRules.APPROVAL_SUITELET.recordIdParam]: String(newRecord.id)
+                }
+            });
+            form.addButton({
+                id: 'custpage_sads_se_approve',
+                label: 'Aprobar',
+                // NetSuite calls functionName as a function (appends `()`); see buildRedirectHandler.
+                functionName: buildRedirectHandler(target)
+            });
+        } catch (e) {
+            log.error({ title: '[CM_ERROR] applySpecialApprovalButtons', details: e.message });
+        }
+    };
+
+    /**
+     * Native Sales Order approval (APPROVE event, Slice 7.2): blocked on special forms in the UI context (record
+     * button and the native approval list), so the Suitelet is the only approval path. The Suitelet saves in the
+     * SUITELET context and is not affected. Form from newRecord, then oldRecord, then the special flag, then a lookup.
+     * Must run outside the margin try/catch.
+     */
+    const assertNoNativeSpecialApproval = (context) => {
+        const { newRecord, oldRecord } = context;
+        if (newRecord.type !== 'salesorder') return;
+        if (runtime.executionContext !== runtime.ContextType.USER_INTERFACE) return;
+
+        let formId = readBodyValue(newRecord, 'customform') || (oldRecord ? readBodyValue(oldRecord, 'customform') : null);
+        let isSpecial = formId ? core.isSpecialQuotationForm({ recordType: newRecord.type, formId }) : false;
+        if (!formId && oldRecord) isSpecial = readBodyValue(oldRecord, core.SPECIAL_FORM_FLAG_FIELD) === true;
+        if (!formId && !isSpecial && newRecord.id) {
+            try {
+                formId = search.lookupFields({ type: newRecord.type, id: newRecord.id, columns: ['customform'] }).customform;
+                isSpecial = core.isSpecialQuotationForm({ recordType: newRecord.type, formId });
+            } catch (e) {
+                log.error({ title: '[CM_ERROR] assertNoNativeSpecialApproval - lookup', details: e.message });
+            }
+        }
+        log.debug({ title: '[CM_DEBUG] assertNoNativeSpecialApproval', details: `id=${newRecord.id} | customform=${JSON.stringify(formId)} | especial=${isSpecial}` });
+        if (!isSpecial) return;
+
+        log.audit({ title: '[CM_WARN] assertNoNativeSpecialApproval - bloqueada', details: `id=${newRecord.id} | usuario=${runtime.getCurrentUser().id}` });
+        throw error.create({
+            name: 'ERR_OV_ESPECIAL_APROBACION_NATIVA',
+            message: 'Las Órdenes de Venta especiales se aprueban solo con el botón "Aprobar" del sistema de cotizaciones especiales.',
+            notifyOff: true
+        });
+    };
+
+    /**
      * Special Estimate VIEW: only the native Sales Order conversion stays, regardless of freight term.
      * UI affordance only; server-side rules remain the authority.
      */
@@ -578,6 +694,7 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/ui/serverWidget', './
             log.debug(`[CM_DEBUG] beforeLoad: formulario especial (${context.type}). Se omiten inyecciones y carry-over del sistema de márgenes.`);
             if (context.type === context.UserEventType.VIEW) {
                 hideSpecialEstimateButtons(context);
+                applySpecialApprovalButtons(context);
             }
             return;
         }
@@ -640,6 +757,12 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/ui/serverWidget', './
         // Inline edit from a list (Slice 7.1): only the Special Quotations approval reset applies.
         if (context.type === context.UserEventType.XEDIT) {
             handleSpecialInlineEdit(context);
+            return;
+        }
+
+        // Native Sales Order approval (Slice 7.2): special forms approve only through the approval Suitelet.
+        if (context.type === context.UserEventType.APPROVE) {
+            assertNoNativeSpecialApproval(context);
             return;
         }
 

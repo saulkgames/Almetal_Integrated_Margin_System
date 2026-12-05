@@ -2,7 +2,7 @@
 
 NetSuite SuiteCloud Development Framework (SDF) project that controls margin discounts, cutting surcharges and intercompany pricing on sales transactions (`estimate`, `salesorder`, `invoice`, `cashsale`), and locks the item lines of Invoices created from a Sales Order (UI only, §2.7).
 
-In progress: the Special Quotations System (special Estimate, Sales Order and Invoice forms with approval flow), delivered in 9 slices under `planes/Cotizaciones_especiales/`. Slices 2 (Invoice item-line lock), 3 (margin bypass on special forms) and 4 (Custom/zero starting price, §2.9; deployed and account-tested) are implemented; slices 5–9 are not in the code yet.
+In progress: the Special Quotations System (special Estimate, Sales Order and Invoice forms with approval flow), delivered in 9 slices under `planes/Cotizaciones_especiales/`. Slices 2 (Invoice item-line lock), 3 (margin bypass on special forms), 4 (Custom/zero starting price, §2.9), 5 (nonzero-sale rule, §2.10) 7.1 (approval state, §2.11) and 7.2 (approval action, §2.12) are implemented; Slice 6 closed without code; slices 7.3, 8 and 9 are not in the code yet.
 
 Agent rules and task routing: see `AGENTS.md`. This file is the detailed reference; read only the section you need.
 
@@ -185,6 +185,40 @@ Account test results (requester, 2026-12-02):
 | Header-only edit of a historical transaction with a zero line | Passed: blocked (accepted risk R1) |
 | CSV import with a zero-value line | Passed: not blocked (UI only) |
 
+### 2.11 Special Quotations: approval state (Slice 7.1)
+Applies only to special forms (Estimate `384`, Sales Order `386`), on UI saves (CREATE, EDIT and XEDIT). Approval itself (who approves and how) is Slice 7.2.
+
+| Record | State storage | Save behavior |
+|---|---|---|
+| Estimate 384 | `custbody_sads_se_approval_status` (→ `customlist_sads_se_approval_status`: `Pendiente`, `Aprobada`); empty = pending (historical records) | Every UI save sets `Pendiente` |
+| Sales Order 386 | Native `orderstatus` (`A` Pending Approval, `B` Pending Fulfillment) | CREATE (incl. transform from 384) → `A`: approval is not inherited from the Estimate. EDIT/XEDIT from empty, `A` or `B` → `A`. Any later status (fulfilled, billed, closed) → blocked with `ERR_OV_ESPECIAL_NO_EDITABLE` |
+
+Implementation: pure rules `Sistema_cotizaciones_especiales/domain/SE_Approval_Rules.js` (`decideEstimateStatusOnSave`, `decideSalesOrderStatusOnSave`); UE `beforeSubmit` `applySpecialApprovalState` in the special-form branch after `assertSpecialFormCustomerAllowed`; XEDIT goes only through `handleSpecialInlineEdit` (special form read from `oldRecord` `customform`, since `newRecord` holds only the changed fields). List value ids are resolved by name (`resolveEstimateStatusId`, cached per execution); on failure the field stays empty (reads as pending) and `[CM_ERROR] resolveEstimateStatusId` is logged. Never rename the list values.
+
+Consequence: the approval action (Slice 7.2) must write the state outside the UI context, or the UE resets it. Until 7.2, the native Sales Order Approve button is governed only by role permission.
+
+Prerequisite (account): the field is added to form 384 by the requester. Deployment note: the list must exist in the account before the field (the first combined deploy failed resolving `selectrecordtype`; deployed in two passes, list first).
+
+Account test results (requester, 2026-12-04): all passed — Estimate 384 create → `Pendiente`; manually approved 384 edited → `Pendiente`; 384 → 386 transform → Pending Approval; natively approved 386 edited → Pending Approval; 386 with an Invoice edited → `ERR_OV_ESPECIAL_NO_EDITABLE`; inline edit of 384/386 from a list → reset to pending; normal forms unchanged. Not tested: the native Close action on a later-status 386 (if it fires EDIT, it is blocked).
+
+### 2.12 Special Quotations: approval action (Slice 7.2)
+One approval path for special Estimates (384) and Sales Orders (386): the `Aprobar` button and the Suitelet `customscript_sl_se_approval`. RN-05, RN-06, RN-11.
+
+| Step | Where | Behavior |
+|---|---|---|
+| Button | UE `beforeLoad` VIEW, special form, UI (`applySpecialApprovalButtons`) | Sales Order: native `approve` button removed always. Pending record and authorized user → button `Aprobar` (`custpage_sads_se_approve`) that opens the Suitelet. Visibility only; not a security control |
+| Confirmation | Suitelet GET | Re-checks authorization, special form and pending state; shows folio, customer and total with `Confirmar aprobación` |
+| Approval | Suitelet POST | Re-checks everything; Estimate → `custbody_sads_se_approval_status` = `Aprobada` (list id by name); Sales Order → `orderstatus` = `B`; `record.save` in the SUITELET context (the Slice 7.1 UI reset does not run); redirect to the record |
+| Native approval guard | UE `beforeSubmit` APPROVE, Sales Order, UI (`assertNoNativeSpecialApproval`) | Special form → `ERR_OV_ESPECIAL_APROBACION_NATIVA` (record button and native approval list) |
+
+Authorization (`SE_Approval_Gateway.evaluateCurrentUser`, pure rule `canApprove`): only a user id listed in `custscript_sads_se_approvers` (RN-06 amended by the requester, 2026-12-04: no Administrator exception). Roles are never read; the Suitelet and the User Event run as Administrator, so the session role would not be reliable anyway. Self-approval allowed. Parameter (Suitelet, Company setting, TEXT, default `["1828"]`): strict JSON array of digit strings (`parseApproverIds`); malformed JSON, non-array, number, blank or non-numeric entry → the whole list is invalid and authorizes nobody; empty → nobody can approve. Either case stops all approvals until the value is fixed in Setup > Company > General Preferences > Custom Preferences. The Suitelet reads it with `getParameter`; the User Event reads it from company preferences (`N/config` `COMPANY_PREFERENCES`); if that read fails, the button is shown to nobody (the Suitelet URL still works for listed users).
+
+Audit: `log.audit` on every Suitelet request (`[CM_DEBUG] SL_Special_Estimates_Approval - GET/POST`, user, reason, record, result) and on approval (`... - APROBADA`). Shared Logger is Slice 9. Extension point: a future authenticator (TOTP) code goes on the confirmation page and is checked on POST.
+
+Verified by the requester (2026-12-04): the native Sales Order Approve button is `<input id="approve" name="approve">`; `orderstatus` reads `A` in VIEW and EDIT through `N/currentRecord` in the browser console (client side; the server `beforeLoad` read keeps the `statusref` fallback); `form.addButton` renders `functionName` as `onclick="require([], function(){ <functionName>(); })"`, so the button handler is a function expression `(function(){window.location.href='<url>'})` (`buildRedirectHandler`). The Suitelet and the approver parameter `N/config` read are confirmed indirectly by the button showing for a listed user. Unverified until the account test: `N/config` reading of a script parameter; whether the Suitelet save to `B` fires EDIT or APPROVE (either way the guard ignores the SUITELET context); the Suitelet re-runs the native approval rules (credit hold, etc.) on save.
+
+Account test results (requester, 2026-12-04): all 8 cases passed — listed user approves Estimate 384 (`Aprobada`) and Sales Order 386 (Pending Fulfillment, native Approve button hidden); unlisted user sees no button and the Suitelet URL answers "No está autorizado"; approved record shows no button and the URL answers "no está pendiente"; native approval of a special 386 blocked (`ERR_OV_ESPECIAL_APROBACION_NATIVA`), normal Sales Order approves; malformed JSON blocks every approval; editing an approved record resets it to pending; normal forms unchanged. Fixes during the test: button handler as function expression (NetSuite appends `()`); confirmation-page total formatted as currency (`N/format`, e.g. `$1,740.00`).
+
 ---
 
 ## 3. Formulas
@@ -232,7 +266,7 @@ If discount and surcharge are both `0` and the line is Custom, `evaluateLineRule
 ## 4. Script reference
 
 ### 4.1 `UE_Margin_System_Keeper.js` — User Event 2.1
-Imports: `N/search`, `N/runtime`, `N/error`, `N/record`, `N/ui/serverWidget`, `./CM_Margin_System_Core`.
+Imports: `N/search`, `N/runtime`, `N/error`, `N/record`, `N/url`, `N/ui/serverWidget`, `./CM_Margin_System_Core`, `./CM_Nonzero_Sale_Rules`, `./Sistema_cotizaciones_especiales/domain/SE_Approval_Rules`, `./Sistema_cotizaciones_especiales/infrastructure/SE_Approval_Gateway`.
 
 | Entry / function | Trigger | Behavior | Governance (approx.) |
 |---|---|---|---|
@@ -247,9 +281,13 @@ Imports: `N/search`, `N/runtime`, `N/error`, `N/record`, `N/ui/serverWidget`, `.
 | `syncSpecialFlag` | `beforeSubmit` | Writes `custbody_sads_is_special_frm` to match the classification; never blocks | 0 |
 | `assertNonzeroSale` | `beforeSubmit` CREATE / EDIT, UI context, all forms | Blocks zero-value sellable lines and zero `subtotal`/`total` (`ERR_VENTA_MONTO_CERO`, §2.10); runs before the special-form early return | 0 |
 | `assertSpecialFormCustomerAllowed` | `beforeSubmit`, special forms | Blocks subsidiary customers (`ERR_COTIZACION_ESPECIAL_SUBSIDIARIA`; fail closed `ERR_COTIZACION_ESPECIAL_CLIENTE_NO_VERIFICADO`) | 1 lookup |
+| `applySpecialApprovalState` | `beforeSubmit` CREATE / EDIT, UI context, special Estimate/Sales Order | Estimate → `Pendiente`; Sales Order → `orderstatus` `A`, or `ERR_OV_ESPECIAL_NO_EDITABLE` past `B` (§2.11) | 1 list search per execution (Estimate) |
+| `applySpecialApprovalButtons` | `beforeLoad` VIEW, special Estimate/Sales Order, UI | Removes native `approve` on the Sales Order; adds `Aprobar` for pending records and authorized users (§2.12) | 1 list search (Estimate) or 0–1 lookup (Sales Order) + company preferences load |
+| `assertNoNativeSpecialApproval` | `beforeSubmit` APPROVE, Sales Order, UI | Special form → `ERR_OV_ESPECIAL_APROBACION_NATIVA` (§2.12) | 0–1 lookup |
+| `handleSpecialInlineEdit` | `beforeSubmit` XEDIT, UI context | Special form from `oldRecord`; calls `applySpecialApprovalState`; the rest of `beforeSubmit` is skipped on XEDIT | 0–1 |
 | `beforeSubmit` | CREATE / EDIT | First `assertInvoiceLinesUnchanged` (outside the `try/catch`); then customer lookup (limit + intercompany flag); validates `core.isLineAmountConsistent` per priced line (subsidiary included); skips margin hierarchy if subsidiary, otherwise inline hierarchy validation per line | 1 lookup |
 
-Errors thrown: `ERR_FACTURA_LINEAS_BLOQUEADAS` (Invoice line lock, EDIT), `ERR_VENTA_MONTO_CERO` (nonzero-sale rule, all forms), `ERR_COTIZACION_ESPECIAL_SUBSIDIARIA` and `ERR_COTIZACION_ESPECIAL_CLIENTE_NO_VERIFICADO` (special forms), `ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`, `ERR_CAPACIDAD_ARTICULO_EXCEDIDA`, `ERR_LIMITE_CLIENTE_EXCEDIDO`, `ERR_LIMITE_USUARIO_EXCEDIDO`; any other exception is wrapped as `ERR_SISTEMA_MARGENES`.
+Errors thrown: `ERR_FACTURA_LINEAS_BLOQUEADAS` (Invoice line lock, EDIT), `ERR_VENTA_MONTO_CERO` (nonzero-sale rule, all forms), `ERR_COTIZACION_ESPECIAL_SUBSIDIARIA` and `ERR_COTIZACION_ESPECIAL_CLIENTE_NO_VERIFICADO` and `ERR_OV_ESPECIAL_NO_EDITABLE` and `ERR_OV_ESPECIAL_APROBACION_NATIVA` (special forms), `ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`, `ERR_CAPACIDAD_ARTICULO_EXCEDIDA`, `ERR_LIMITE_CLIENTE_EXCEDIDO`, `ERR_LIMITE_USUARIO_EXCEDIDO`; any other exception is wrapped as `ERR_SISTEMA_MARGENES`.
 
 ### 4.2 `CS_Margin_System.js` — Client Script 2.1
 Imports: `N/ui/dialog`, `N/search`, `N/runtime`, `./CM_Margin_System_Core`, `./CM_Surcharge_System_Core`, `./CM_Nonzero_Sale_Rules`. Entry points: `pageInit`, `fieldChanged`, `postSourcing`, `validateLine`, `validateInsert`, `validateDelete`, `saveRecord`.
@@ -298,6 +336,14 @@ Path: `src/FileCabinet/SuiteScripts/Facturama_Integration/lib/sads_fama_logger.j
 
 Imports `../../CM_Margin_System_Core` (read-only reuse). 0 governance.
 
+Approval (Slice 7.1/7.2, §2.11, §2.12):
+
+| File | Type | Role |
+|---|---|---|
+| `entrypoints/SL_Special_Estimates_Approval.js` | Suitelet 2.1 (`customscript_sl_se_approval`) | GET confirmation, POST approval; full server re-check on both |
+| `domain/SE_Approval_Rules.js` | Custom Module 2.1, no `N/*` | Save-state rules (7.1), `parseApproverIds`, `canApprove`, `isPendingApproval`, `approvedStateFor`, constants `APPROVERS_PARAMETER`, `APPROVAL_SUITELET` |
+| `infrastructure/SE_Approval_Gateway.js` | Custom Module 2.1 (`N/search`, `N/runtime`, `N/config`) | `readApproverParameter`, `evaluateCurrentUser`, `resolveEstimateStatusId`; every read fails closed |
+
 ### 4.8 `CM_Nonzero_Sale_Rules.js` — Custom Module 2.1
 No imports. Exports `SUPPORTED_RECORD_TYPES`, `SELLABLE_ITEM_TYPES`, `HEADER_TOTAL_FIELDS`, `isZeroAmount`, `isSupportedRecordType`, `isSellableItemType`, `findZeroValueLines(lines)` (1-based `line`), `findZeroHeaderTotals(totals)` (empty values skipped) and `buildZeroSaleMessage({ lines, headerFields })` (Spanish message). Used by UE `assertNonzeroSale` and CS `saveRecord` (§2.10). 0 governance.
 
@@ -314,6 +360,7 @@ Imports `N/runtime`, `N/search`, `N/ui/message`, `N/ui/dialog`. Entry points `va
 | `customscriptue_margin_system_keeper` | usereventscript | `customdeploy_ue_margyn_system_keeper` (ESTIMATE), `_so`, `_inv`, `_cs` | `runasrole=ADMINISTRATOR`, `allroles=T`; the `_inv` deployment also applies the general UI-only Invoice item-line lock (§2.7) |
 | `customscriptcs_margin_system` | clientscript | `customdeploy_cs_margyn_system` (ESTIMATE), `_so`, `_inv`, `_cs` | Param `custscript_alm_price_lvl_subsidiaria` (INTEGER, COMPANY, default `6`) |
 | `customscript_cs_special_est_pricing` | clientscript | `customdeploy_cs_se_pricing_est` (ESTIMATE), `customdeploy_cs_se_pricing_so` (SALESORDER) | Slice 4 (§2.9); execution context `USERINTERFACE`; acts only on forms 384/386; must stay within the first 10 client scripts in Scripted Records |
+| `customscript_sl_se_approval` | suitelet | `customdeploy_sl_se_approval` | Slice 7.2 (§2.12); `runasrole=ADMINISTRATOR`, `allroles=T` (authorization in code); param `custscript_sads_se_approvers` (TEXT, Company, default `["1828"]`) |
 | `customscript_drt_ci_costo_venta_cs` | clientscript (legacy) | None (former `customdeploy_drt_ci_costo_venta_cs`, `_in_cs`, `_cs_cs`, `_es_cs` deleted) | Script record XML removed from the project (2026-12); the record remains in the account. Its `.js` stays in the repo, out of deploy scope |
 
 ### 5.2 Custom records and lists
@@ -326,6 +373,7 @@ Imports `N/runtime`, `N/search`, `N/ui/message`, `N/ui/dialog`. Entry points `va
 | `customrecord_sads_fama_logger` | `custrecord_sads_fama_log_title` (TEXT), `custrecord_sads_fama_log_message` (CLOBTEXT), `custrecord_sads_fama_log_message_2` and `custrecord_sads_fama_log_message_3` (TEXTAREA), `custrecord_sads_fama_log_type` (SELECT), `custrecord_sads_fama_log_module` (SELECT), `custrecord_sads_fama_log_rec_type` (SELECT) | Shared SADS Logger record; SELECT fields source the lists below |
 | `customlist_sads_fama_log_type` | `Debug`, `Error`, `Exito` | Logger classification |
 | `customlist_sads_fama_module_type` | `Módulo de Cancelación`, `Módulo de Factura Global`, `Módulo de Complemento de Pago`, `Módulo de Complemento Carta Porte`, `Módulo del PlugIn Connector`, `Custom Module` | Must stay aligned with the Logger `MODULE_LABELS` allowlist; special-quotations category is not yet added |
+| `customlist_sads_se_approval_status` | `Pendiente` (`val_sads_se_pending`), `Aprobada` (`val_sads_se_approved`) | Special Estimate approval state (§2.11); values matched by name in UE |
 | `customlist_sads_fama_record_type` | `Factura`, `Venta al Contado`, `Nota de Crédito`, `Pago de Cliente`, `Comprobante de Traslado`, `Remolque Carta Porte`, `Configuración PAC`, `Reembolso de Venta de Contado`, `Otro Registro Custom` | Logger record-type labels |
 
 ### 5.3 Entity fields
@@ -352,6 +400,7 @@ Imports `N/runtime`, `N/search`, `N/ui/message`, `N/ui/dialog`. Entry points `va
 | `custbody_customer_level_service_rec` | TEXT, LOCKED | CS `handleCustomerChange` |
 | `custbody_sang_hidden_surcharge_config` | TEXTAREA, HIDDEN | UE `beforeLoad` CREATE |
 | `custbody_freigth_service_terms` | SELECT → `customlist_freigth_level_service`, mandatory | User |
+| `custbody_sads_se_approval_status` | SELECT → `customlist_sads_se_approval_status`, `LOCKED`, stored, `bodysale`; SDF `src/Objects/Custom Fields/Custbody/custbody_sads_se_approval_status.xml` | Written by UE `applySpecialApprovalState` on special Estimates; empty = pending (§2.11); must be on form 384 |
 | `custbody_sads_is_special_frm` | CHECKBOX, `STATICTEXT`, default unchecked, stored, `bodysale`; SDF `src/Objects/Custom Fields/Custbody/custbody_sads_is_special_frm.xml` | UE `beforeSubmit` `syncSpecialFlag` from `customform`; read only by UE `beforeLoad` VIEW (§2.8) |
 | `custpage_alm_inv_line_lock` | CHECKBOX, HIDDEN; runtime-only field added with `form.addField` (not an SDF object, not stored) | UE `beforeLoad` (`lockInvoiceItemColumns`), read by CS (§2.7) |
 
@@ -438,3 +487,5 @@ suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/CS_Margin_System.
 | 2026-12-02 | Slice 5 redefined as a horizontal nonzero-sale rule (slice 5.0, docs). Slice 5.1: `CM_Nonzero_Sale_Rules.js` and UE `beforeSubmit` `assertNonzeroSale` (`ERR_VENTA_MONTO_CERO`) on every form of Estimate, Sales Order, Invoice and Cash Sale, UI only; account-tested (special forms, Cash Sale, Group, CSV; normal-form case not executable because the price level is locked) — §2.10, §4.8 |
 | 2026-12-02 | Slice 5.2: CS `saveRecord` warns and cancels the save when a committed sellable line is at 0.00, on every form; lines only; approved and committed by the requester (`39c6a10`); individual case results, including a zero line still in edit, were not reported — §2.10, §4.2 |
 | 2026-12-02 | Slice 6/9 closed without code: transforms keep price level, rate and amount natively (384 → 386 and 386 → 385 verified) and the special form by account configuration (§6); approval inheritance moved to Slice 7; K6 closed (no freight-term field on special forms, manual lock on the normal Invoice form, subsidiary re-pricing path accepted as a risk) |
+| 2026-12-04 | Special Quotations slice 7.1 (slice 7/9): approval state on special forms — Estimate 384 field `custbody_sads_se_approval_status` (new list `customlist_sads_se_approval_status`), Sales Order 386 native `orderstatus`; every UI save (incl. XEDIT) resets to pending; 386 past Pending Fulfillment not editable (`ERR_OV_ESPECIAL_NO_EDITABLE`); deployed in two passes and account-tested (7/7 cases) — §2.11 |
+| 2026-12-04 | Special Quotations slice 7.2 (slice 7/9): approval Suitelet `customscript_sl_se_approval` (confirmation page, server re-check, Estimate → `Aprobada`, Sales Order → `orderstatus` `B`), `Aprobar` button for authorized users, native Sales Order approval removed and blocked on special forms (`ERR_OV_ESPECIAL_APROBACION_NATIVA`); approvers: only users in the strict JSON parameter `custscript_sads_se_approvers` (Administrator criterion removed by the requester); deployed and account-tested (8/8 cases) — §2.12 |

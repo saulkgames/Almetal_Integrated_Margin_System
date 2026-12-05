@@ -14,6 +14,7 @@
 - Revision 3 (2026-12-02): Slice 3 detection by `customform` (verified readable in the Client Script on Create); the flag `custbody_sads_is_special_frm` is script-written (default unchecked) and read only in UE `beforeLoad` VIEW, with a `lookupFields` fallback; a checked default was rejected because it applied to every transaction. Added the subsidiary-customer block on special forms (requester rule).
 - Revision 4 (2026-12-02): Slice 4 implemented in a separate Client Script (`customscript_cs_special_est_pricing`) and account-tested. Slice 5 redefined by the requester as a horizontal business rule ("no item or material may be sold at 0.00"): every form, Estimate, Sales Order, Invoice and Cash Sale, UI only, CREATE and EDIT; server check in the existing margin User Event, UI warning in the existing margin Client Script; split into 5.0 (docs), 5.1 (server) and 5.2 (UI warning). The rule existed before in the legacy DRT Client Script, whose deployments were deleted in 2026-11 because it conflicted with the margin system.
 - Revision 5 (2026-12-02): Slices 5.1 and 5.2 implemented. Slice 6 closed without code: transforms keep values natively and the special form by account configuration; approval inheritance moved to Slice 7; K6 closed (special forms have no freight-term field; manual form lock on normal Invoices; subsidiary path accepted).
+- Revision 6 (2026-12-04): Slice 7 split into 7.1 (approval state; implemented and account-tested), 7.2 (approval action, approver JSON parameter) and 7.3 (block direct creation of special Sales Orders and Invoices). Estimate state in `custbody_sads_se_approval_status`; Sales Order uses native `orderstatus`; a special Sales Order past Pending Fulfillment cannot be edited.
 - Approval: requester approved v3 and this slice order on 2026-12-01; requester will implement the slices independently.
 
 ## Delivery rule
@@ -174,7 +175,7 @@ The existing margin User Event and Client Script are used instead of new scripts
 - Use native approval status/SuiteFlow for special Estimates and Sales Orders if PRD testing confirms the required lifecycle; otherwise present the documented fallback before coding the alternate.
 - Reject direct creation of special Sales Orders and Invoices; only Estimate → Sales Order → Invoice transformations are allowed.
 - Start every special Estimate and Sales Order pending.
-- Authorize one approval by an Administrator or an approver ID from the JSON parameter. Initial parameter value: `["1828"]`.
+- Authorize one approval by an approver ID from the JSON parameter (Administrator criterion removed by the requester on 2026-12-04). Initial parameter value: `["1828"]`.
 - Permit self-approval.
 - Reset approved transactions to pending on edit.
 - Editing an approved special Estimate or Sales Order resets it to pending; an already-pending record stays pending.
@@ -184,7 +185,7 @@ The existing margin User Event and Client Script are used instead of new scripts
 
 ### Acceptance
 
-- Eligible approvers can approve; unlisted non-Administrators cannot.
+- Listed approvers can approve; unlisted users cannot, whatever their role.
 - The JSON parameter is parsed strictly; malformed JSON fails closed.
 - A special Estimate/Sales Order starts pending, an authorized user can approve it, and an edit resets an approved record to pending.
 - A transformed special Sales Order is pending and cannot transform to Invoice until approved.
