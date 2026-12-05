@@ -27,10 +27,10 @@ Agent rules and task routing: see `AGENTS.md`. This file is the detailed referen
 ├── README.md                         # This reference
 ├── Margin_System_Diagnostic_Report.md# 2026-11-24 diagnosis: legacy CS overwrote rate on line commit
 ├── planes/                           # Implementation plans
-│   ├── 2026-11-24_soporte_intercompania_plan_v2.md       # historical
-│   ├── 2026-11-24_soporte_intercompania_prompt_v1.md     # historical
-│   ├── 2026-12-01_rate_amount_consistency_slice_1..3_of_3.md  # historical
-│   └── Cotizaciones_especiales/      # ACTIVE: Special Quotations plan v3, 9-slice index, Slice 2 detail, TOTP research
+│   ├── Soporte_Intercompania/        # historical: 2026-11-24 intercompany refactor plan, plan v2, prompt v1
+│   ├── Consistencia_rate_amount/     # historical: 2026-12-01 rate/amount consistency slices 1..3 of 3
+│   ├── Cotizaciones_especiales/      # ACTIVE: Special Quotations plan v3, 9-slice index, Slice 2 detail, TOTP research
+│   └── Single_Transformation/        # DRAFT: 2026-12-05 single-transformation rule slice plan (requester review pending)
 ├── .opencode/                        # OpenCode config: commands/, skills/ (generic NetSuite references, ~5 MB)
 ├── opencode.json                     # OpenCode models and bash permissions
 ├── project.json                      # defaultAuthId = Almetal-PR-Saul
@@ -504,11 +504,11 @@ suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/CS_Margin_System.
 | Date | Change |
 |---|---|
 | — | Surcharge v1 and validations; edit-mode state rebuild; amount fix (surcharge charged once per line) |
-| 2026-11-24 | Intercompany support (`custentity_alm_check_intercompania`, price level param) — `planes/2026-11-24_soporte_intercompania_plan_v2.md` |
+| 2026-11-24 | Intercompany support (`custentity_alm_check_intercompania`, price level param) — `planes/Soporte_Intercompania/2026-11-24_soporte_intercompania_plan_v2.md` |
 | 2026-11-24 | Legacy partner deployments deactivated, later deleted, in production to fix Aceros de Guasave line-commit revert — `Margin_System_Diagnostic_Report.md` |
 | 2026-11-28 | Legacy deployment block removed from `customscript_drt_ci_costo_venta_cs.xml`; `node_modules/` added to `.gitignore` |
 | 2026-12-01 | `project:validate` green again (95/95): 8 `<audsubsidiary>` `[ACCOUNT_SPECIFIC_VALUE]` placeholders cleared; legacy script record XML removed from the project (record untouched in the account); docs aligned to auth `Almetal-PR-Saul` |
-| 2026-12-01 | Rate/amount line consistency validation + K4 fix across 3 slices: (1/3 `2829053`) `core.isLineAmountConsistent` + CS `validateLine` guard; (2/3 `efc47f4`) `computeCutSurcharge` helper and `processLineRecalculation` setting `amount` + surcharge (closes K4); (3/3 `952aec8`) UE `beforeSubmit` guard (`ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`, covers subsidiary lines) — `planes/2026-12-01_rate_amount_consistency_slice_1..3_of_3.md` |
+| 2026-12-01 | Rate/amount line consistency validation + K4 fix across 3 slices: (1/3 `2829053`) `core.isLineAmountConsistent` + CS `validateLine` guard; (2/3 `efc47f4`) `computeCutSurcharge` helper and `processLineRecalculation` setting `amount` + surcharge (closes K4); (3/3 `952aec8`) UE `beforeSubmit` guard (`ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`, covers subsidiary lines) — `planes/Consistencia_rate_amount/2026-12-01_rate_amount_consistency_slice_1..3_of_3.md` |
 | 2026-12-01 | Special Quotations System plan v3 and 9-slice index; Slice 2 detailed plan — `planes/Cotizaciones_especiales/` |
 | 2026-12-02 | Special Quotations slice 2/9: general Invoice item-line lock for Sales-Order-created Invoices (UE `beforeLoad` `DISABLED` columns + hidden flag, UE `beforeSubmit` `assertInvoiceLinesUnchanged`, CS Insert/Remove/Copy Previous blocks); opens K6 — §2.7, `planes/Cotizaciones_especiales/2026-12-01_sales_invoice_line_lock_slice_plan.md` |
 | 2026-12-02 | Special Quotations slice 3/9: margin system bypass on special forms 384/385/386 by `customform` (CS early returns; UE `beforeLoad`/`beforeSubmit` guards after the Invoice lock; VIEW fallbacks: script-written flag `custbody_sads_is_special_frm`, default unchecked, and `customform` lookup); special Estimate VIEW keeps only `createsalesord`; subsidiary customers blocked (`ERR_COTIZACION_ESPECIAL_SUBSIDIARIA`); closes K6 on special forms; account-tested on Estimate 384 and normal form 108 (lookup fallback, 386 and 385 not tested) — §2.8 |
