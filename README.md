@@ -110,8 +110,7 @@ Special form IDs are hard-coded in `core.isSpecialQuotationForm` and were suppli
     │       ├── CM_Margin_System_Core.js     # Pure margin math, line-amount consistency + subsidiary detection
     │       ├── CM_Surcharge_System_Core.js  # Pure cutting-surcharge math
     │       ├── CM_Nonzero_Sale_Rules.js     # Pure nonzero-sale rule (all forms, §2.10)
-    │       ├── Sistema_cotizaciones_especiales/  # Special Quotations (entrypoints/, domain/, infrastructure/)
-    │       └── *.md                         # Early release notes (stale IDs; historical only)
+    │       └── Sistema_cotizaciones_especiales/  # Special Quotations (entrypoints/, domain/, infrastructure/)
     └── Objects/
         ├── Custom Fields/{Custbody,Custcol,Custentity,Custitem}/   # Fields owned by this project
         ├── Scripts/                  # customscriptue_margin_system_keeper, customscriptcs_margin_system, customscript_cs_special_est_pricing, customscript_sl_se_approval
@@ -405,8 +404,19 @@ Imports: `N/ui/dialog`, `N/search`, `N/runtime`, `./CM_Margin_System_Core`, `./C
 | `evaluateLineRules` | helper | §3.3 |
 | `getSubsidiaryPriceLevel` | helper | Reads `custscript_alm_price_lvl_subsidiaria`, default `6` |
 
+Design notes (moved from the deleted release notes `sistema_margenes/*.md` on 2026-12-07; each item checked against the code that day):
+
+| Note | Status |
+|---|---|
+| `handleCustomerChange` disables `custbody_freigth_service_terms` while the customer lookup promise runs and re-enables it on resolve or reject, so the user cannot change the term before the limits load | Verified in code |
+| `processLineRecalculation` reads each line with `getSublistValue` and runs `selectLine` → `commitLine` only for lines whose discount exceeds the new limit | Verified in code |
+| The freight-term rollback after a rejected confirmation runs inside `setTimeout(…, 0)`; the original reason was a UI "ghost" value when the rollback ran synchronously | Code verified; reason reported, not re-tested |
+| Risk: on very large transactions (original estimate: more than 300 item lines needing recalculation) the commit loop can freeze the browser; the suggested remedy was moving heavy recalculation to the User Event | Inference from the original notes; not measured |
+
+Discarded from the release notes: field IDs that do not exist (`custcol_margen_desc_solicitado`, `custbody_hidden_serv_lvl_reduction`), the file name `CM_CS_Margin_System.js`, a `SuiteScripts/Modules` path, the claim that the core catches its own exceptions (no `try/catch` in `CM_Margin_System_Core.js`) and the claim that the UE re-reads the user limit on save (it reads the record field; AGENTS §6).
+
 ### 4.3 `CM_Margin_System_Core.js` — Custom Module 2.1
-Imports: `N/error`, `N/log`. Exports `validateMarginRule(params)`, `isSubsidiaryCustomer(customerData)` (truthy `custentity_alm_check_intercompania`), `isSpecialQuotationForm({ recordType, formId })` (Slice 3 signal; accepts string, number or lookup `[{ value }]`), `getSpecialQuotationFormId(recordType)`, `normalizeFormId(formId)`, the constant `SPECIAL_FORM_FLAG_FIELD` (§2.8), and `isLineAmountConsistent({ rate, amount, quantity })`. 0 governance.
+Imports: `N/error`, `N/log`. Exports `validateMarginRule(params)`, `isSubsidiaryCustomer(customerData)` (truthy `custentity_alm_check_intercompania`), `isSpecialQuotationForm({ recordType, formId })` (Slice 3 signal; accepts string, number or lookup `[{ value }]`), `getSpecialQuotationFormId(recordType)`, `normalizeFormId(formId)`, the constant `SPECIAL_FORM_FLAG_FIELD` (§2.8), and `isLineAmountConsistent({ rate, amount, quantity })`. 0 governance. `validateMarginRule` rounds `precioFinal` with `Math.round((x + Number.EPSILON) * 100) / 100` so currency fields accept the value.
 
 ### 4.4 `CM_Surcharge_System_Core.js` — Custom Module 2.1
 No imports. Exports `calculateSurcharge(params)`. 0 governance.
@@ -548,7 +558,8 @@ suitecloud project:deploy
 suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/CS_Margin_System.js"
 ```
 - Deploy target: `Almetal_PRD_Admin` (`project.json` `defaultAuthId`; production). Prefer a sandbox auth ID for tests.
-- `sistema_margenes/*` also uploads the `.md` notes to the File Cabinet.
+- The `.md` release notes formerly in `sistema_margenes/` were removed from the repository on 2026-12-07 (content moved to §4.2). Earlier deploys uploaded them; a deploy does not delete files, so they remain in the File Cabinet until deleted manually. No script loads them.
+- Keep documentation out of `src/`: everything under `sistema_margenes/*` is uploaded on deploy.
 
 ---
 
