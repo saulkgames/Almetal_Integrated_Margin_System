@@ -32,7 +32,7 @@ Agent rules and task routing: see `AGENTS.md`. Test cases and results: see `TEST
 | Section | Content |
 |---|---|
 | §0 | Capability map and form sets |
-| §1 | Repository layout; `planes/` policy (§1.1); documentation ownership and drift check (§1.2) |
+| §1 | Repository layout; `planes/` policy (§1.1); documentation ownership and drift check (§1.2); code layout for new capabilities (§1.3) |
 | §2 | Business rules |
 | §3 | Formulas |
 | §4 | Script reference |
@@ -147,6 +147,18 @@ Drift check (run before every commit that touches code, plans or docs; report mi
 3. Each initiative shows the same status in README §9, the TESTS plan table and its `planes/` `Control` block.
 4. Every script object in `src/Objects/Scripts/` appears in README §5.1, and every `.js` under `sistema_margenes/` appears in README §1 or §4.
 5. No `.md` file under `src/`.
+
+### 1.3 Code layout for new capabilities
+Existing code stays where it is. New capabilities follow the Special Quotations pattern:
+
+```text
+src/FileCabinet/SuiteScripts/sistema_margenes/<Capability>/
+├── entrypoints/      # Script entry files (UE_, CS_, SL_ ...), one per script object
+├── domain/           # Pure rules: no N/* imports, unit-testable with Jest
+└── infrastructure/   # NetSuite reads/writes (N/search, N/record, N/config) used by entrypoints
+```
+
+`<Capability>` is an English `Pascal_Snake` name matching the initiative (§9). Everything under `sistema_margenes/` is inside the deploy scope (`src/deploy.xml`), subfolders included. Never rename `sistema_margenes/` or an existing script file: script records point to the File Cabinet path.
 
 ---
 
@@ -456,7 +468,10 @@ Path: `src/FileCabinet/SuiteScripts/Facturama_Integration/lib/sads_fama_logger.j
 
 `forModule` returns `debug`, `error`, and `success` methods that write to `customrecord_sads_fama_logger`. The module label must match both `customlist_sads_fama_module_type` and the closed `MODULE_LABELS` allowlist; an unknown label silently falls back to `Custom Module`. Messages longer than 3,900 characters overflow to a File Cabinet file in folder `-15`, attached to the custom log record. Logger failures fall back to native `N/log`.
 
-`Facturama_Integration` is outside the current `sistema_margenes/*` File Cabinet deploy path. Add/verify an explicit deploy path for this module before relying on it in account deployments. The `Módulo de Cotizaciones Especiales` category is not present in the local list or Logger allowlist; Special Quotations Slice 9 (Logger integration) was dismissed by the requester (2026-12-05).
+`Facturama_Integration` is outside the current `sistema_margenes/*` File Cabinet deploy path. Add/verify an explicit deploy path for this module before relying on it in account deployments. The `Módulo de Cotizaciones Especiales` category is not present in the local list or Logger allowlist; Special Quotations Slice 9 (Logger integration) was dismissed by the requester (2026-12-05). Verified 2026-12-07: no project script imports this module; it is kept only for a future slice that adopts it.
+
+### 4.6 `drt_ci_costo_venta_cs.js` — legacy Client Script 2.x (third party)
+Imports `N/runtime`, `N/search`, `N/ui/message`, `N/ui/dialog`. Entry points `validateLine`, `fieldChanged`, `postSourcing`. Uses `custcol_drt_rate_backup`, `custcol_drt_rate_block`, `custcol_pfpdescuento_`, `custcol_drt_descuento_maximo_art`, `custentity_drt_descuento_maxio`, `custentity_drt_modificacion_importe`. Contains 3 `debugger;` statements. Conflicted with the margin system (see `Margin_System_Diagnostic_Report.md`); its deployments were deleted in production. The script record XML was removed from the project (2026-12); the file stays in the repo, out of deploy scope.
 
 ### 4.7 Special Quotations line pricing (Slice 4) — `Sistema_cotizaciones_especiales/`
 | File | Type | Role |
@@ -478,8 +493,12 @@ Approval (Slice 7.1/7.2, §2.11, §2.12):
 ### 4.8 `CM_Nonzero_Sale_Rules.js` — Custom Module 2.1
 No imports. Exports `SUPPORTED_RECORD_TYPES`, `SELLABLE_ITEM_TYPES`, `HEADER_TOTAL_FIELDS`, `isZeroAmount`, `isSupportedRecordType`, `isSellableItemType`, `findZeroValueLines(lines)` (1-based `line`), `findZeroHeaderTotals(totals)` (empty values skipped) and `buildZeroSaleMessage({ lines, headerFields })` (Spanish message). Used by UE `assertNonzeroSale` and CS `saveRecord` (§2.10). 0 governance.
 
-### 4.6 `drt_ci_costo_venta_cs.js` — legacy Client Script 2.x (third party)
-Imports `N/runtime`, `N/search`, `N/ui/message`, `N/ui/dialog`. Entry points `validateLine`, `fieldChanged`, `postSourcing`. Uses `custcol_drt_rate_backup`, `custcol_drt_rate_block`, `custcol_pfpdescuento_`, `custcol_drt_descuento_maximo_art`, `custentity_drt_descuento_maxio`, `custentity_drt_modificacion_importe`. Contains 3 `debugger;` statements. Conflicted with the margin system (see `Margin_System_Diagnostic_Report.md`); its deployments were deleted in production. The script record XML was removed from the project (2026-12); the file stays in the repo, out of deploy scope.
+### 4.9 Convention for new User Event scripts (automations, hybrid)
+- File: `sistema_margenes/<Capability>/entrypoints/UE_<Name>.js`; rules in `domain/` (no `N/*`), NetSuite reads and writes in `infrastructure/` (§1.3).
+- Object: `src/Objects/Scripts/customscript_ue_<name>.xml`; list it in §5.1 with deployments and parameters.
+- Order: several User Events on the same record run in the order set in Scripted Records. Document where the new script sits relative to `customscriptue_margin_system_keeper`, whose `beforeSubmit` guards (Invoice lock, nonzero sale, special origin and approval) must keep running first.
+- Context: state which execution contexts the script handles (UI only or also CSV, web services, scripts) and whether each read fails open or closed.
+- Governance: record the approximate units per entry point, as in §4.1.
 
 ---
 

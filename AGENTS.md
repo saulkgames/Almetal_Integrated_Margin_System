@@ -28,28 +28,40 @@ Always-loaded context for AI agents. Keep it short. Full object catalog, math an
 - All active code lives in `src/FileCabinet/SuiteScripts/sistema_margenes/` (5 root modules: `UE_Margin_System_Keeper.js`, `CS_Margin_System.js`, `CM_Margin_System_Core.js`, `CM_Surcharge_System_Core.js`, `CM_Nonzero_Sale_Rules.js`; plus `Sistema_cotizaciones_especiales/{entrypoints,domain,infrastructure}/` for Special Quotations). Jest tests in `test/` (`npm test`).
 
 ## 3. Context routing (read only what the task needs)
+Grouped by layer (README §0). Status of any initiative: README §9.
+
 | Task | Read | Also update |
 |---|---|---|
+| **Project and process** | | |
+| New requirement: does it belong, which layer, which folder | README "Scope" (admission rule), §0, §9, §1.1 | README §9 and a new `planes/<Initiative>/` folder when a plan starts |
+| Test cases, results, final risks and findings (any plan) | `TESTS.md` (section of the plan/slice) | Update on review and after the requester's results |
+| Docs alignment before a commit | README §1.2 (owners and drift check) | Every mismatch reported to the user |
+| **Cross-cutting (every form)** | | |
+| Sales-Order-created Invoice item-line lock (UI only) | `UE_Margin_System_Keeper.js` (`lockInvoiceItemColumns`, `INVOICE_LOCKED_ITEM_COLUMNS`) | `UE_Margin_System_Keeper.js` `assertInvoiceLinesUnchanged` (`beforeSubmit`); `CS_Margin_System.js` `validateInsert`/`validateDelete`; README §2.7 and §4.1; keep this guard ahead of form-specific margin bypasses |
+| Nonzero-sale rule (all forms, Slice 5.1/5.2) | `CM_Nonzero_Sale_Rules.js`, UE `assertNonzeroSale`, CS `saveRecord` (lines only) | README §2.10, §4.8; keep both ahead of any special-form guard |
+| Single-transformation rule (Draft, no code) | `planes/Single_Transformation/2026-12-05_single_transformation_slices.md` | TESTS §6; add code routes here when the plan is approved |
+| **Margin System (normal forms)** | | |
 | Discount math / hierarchy rule / line consistency | `CM_Margin_System_Core.js` | Duplicated inline hierarchy rule in `UE_Margin_System_Keeper.js` `beforeSubmit`; callers in `CS_Margin_System.js` (`validateLine`, `evaluateLineRules`, `processLineRecalculation`) and UE `beforeSubmit` (`isLineAmountConsistent`) |
 | Cutting surcharge tiers / minimum | `CM_Surcharge_System_Core.js` | `CS_Margin_System.js` `computeCutSurcharge` (used by `evaluateLineRules` and `processLineRecalculation`); tier config injection in UE `beforeLoad` |
 | UI behavior, price level forcing, dialogs | `CS_Margin_System.js` | — |
-| Sales-Order-created Invoice item-line lock (UI only) | `UE_Margin_System_Keeper.js` (`lockInvoiceItemColumns`, `INVOICE_LOCKED_ITEM_COLUMNS`) | `UE_Margin_System_Keeper.js` `assertInvoiceLinesUnchanged` (`beforeSubmit`); `CS_Margin_System.js` `validateInsert`/`validateDelete`; README §2.7 and §4.1; keep this guard ahead of form-specific margin bypasses |
 | Save-time validation, field injection, transform carry-over, Estimate buttons | `UE_Margin_System_Keeper.js` | — |
 | Intercompany / subsidiary flow | `CM_Margin_System_Core.js#isSubsidiaryCustomer`, CS (`globalState.esSubsidiaria`, `postSourcing`), UE `beforeSubmit` | `src/Objects/Scripts/customscriptcs_margin_system.xml` (param `custscript_alm_price_lvl_subsidiaria`) |
-| Field definition / sourcing / type | `src/Objects/Custom Fields/{Custbody,Custcol,Custentity,Custitem}/<id>.xml` | README §5 catalog |
-| Script deployments / params | `src/Objects/Scripts/*.xml` | — |
 | Freight levels / surcharge config records | `src/Objects/customrecord_*.xml`, `customlist_freigth_level_service.xml` | — |
-| Shared SADS Logger and categories | `src/FileCabinet/SuiteScripts/Facturama_Integration/lib/sads_fama_logger.js`, `src/Objects/Custom Fields/customrecord_sads_fama_logger.xml`, `customlist_sads_fama_*.xml` | README §4.5 and §5.2; deploy scope and category allowlist must stay aligned |
-| Legacy conflict analysis | `Margin_System_Diagnostic_Report.md`, `drt_ci_costo_venta_cs.js` | — |
+| **Special Quotations (forms 384/386/385; initiative closed)** | | |
 | Special-form margin bypass (forms 384/385/386) | `CM_Margin_System_Core.js#isSpecialQuotationForm`, then `UE_Margin_System_Keeper.js` (`resolveSpecialForm`, `syncSpecialFlag`, `assertSpecialFormCustomerAllowed`, `hideSpecialEstimateButtons`) and `CS_Margin_System.js` (`isSpecialForm`, `verifySpecialFormCustomer`) | README §2.8; every new margin entry point needs the guard |
 | Special-form Custom/zero line start (Slice 4) | `Sistema_cotizaciones_especiales/entrypoints/CS_Special_Estimates_Line_Pricing.js`, `domain/SE_Line_Pricing_Rules.js`, `src/Objects/Scripts/customscript_cs_special_est_pricing.xml` | README §2.9, §4.7 |
-| Nonzero-sale rule (all forms, Slice 5.1/5.2) | `CM_Nonzero_Sale_Rules.js`, UE `assertNonzeroSale`, CS `saveRecord` (lines only) | README §2.10, §4.8; keep both ahead of any special-form guard |
 | Special approval state (Slice 7.1) | `Sistema_cotizaciones_especiales/domain/SE_Approval_Rules.js`, UE `applySpecialApprovalState`, `handleSpecialInlineEdit` | README §2.11, §4.1, §5.2, §5.5 |
-| Special transform-only origin (Slice 7.3) | `Sistema_cotizaciones_especiales/domain/SE_Origin_Rules.js`, UE `assertSpecialOrigin` | README §2.13, §4.1 |
 | Special approval action (Slice 7.2) | `Sistema_cotizaciones_especiales/entrypoints/SL_Special_Estimates_Approval.js`, `infrastructure/SE_Approval_Gateway.js`, UE `applySpecialApprovalButtons`, `assertNoNativeSpecialApproval`, `src/Objects/Scripts/customscript_sl_se_approval.xml` | README §2.12, §4.7, §5.1 |
+| Special transform-only origin (Slice 7.3) | `Sistema_cotizaciones_especiales/domain/SE_Origin_Rules.js`, UE `assertSpecialOrigin` | README §2.13, §4.1 |
 | Special transform only when approved (Slice 8) | `Sistema_cotizaciones_especiales/domain/SE_Origin_Rules.js` (`source_pending`), UE `assertSpecialOrigin`, `readSourcePending`, `hideSpecialPendingTransformButtons` | README §2.14, §4.1 |
-| Test cases, results, final risks and findings (any plan) | `TESTS.md` (section of the plan/slice) | Update on review and after the requester's results |
-| Special Quotations slices (1–8 done; Slice 9 dismissed) | `planes/Cotizaciones_especiales/2026-12-01_special_quotes_slices.md`, then `..._plan_v3.md` | README §2.7, §2.8, §8.2; this file when behavior changes |
+| Special Quotations plan history (base for the hybrid) | `planes/Cotizaciones_especiales/2026-12-01_special_quotes_slices.md`, then `..._plan_v3.md` | Only when a new slice builds on it |
+| **Automation and hybrid (backlog)** | | |
+| New User Event automation | README §0, §1.3 (code layout), §4.9 (UE convention), §4.1 (existing UE guards) | New `src/Objects/Scripts/*.xml`; README §4, §5.1; Scripted Records order vs `customscriptue_margin_system_keeper` |
+| Hybrid Margin System + Special Quotations (new forms) | README §0 (form sets), §2.8, Special Quotations rows above | `core.isSpecialQuotationForm` (hard-coded form IDs) and every margin entry point guard |
+| **Infrastructure** | | |
+| Field definition / sourcing / type | `src/Objects/Custom Fields/{Custbody,Custcol,Custentity,Custitem}/<id>.xml` | README §5 catalog |
+| Script deployments / params | `src/Objects/Scripts/*.xml` | — |
+| Legacy conflict analysis | `Margin_System_Diagnostic_Report.md`, `drt_ci_costo_venta_cs.js` | — |
 
 Skip by default (large or historical): `.opencode/skills/**` (5 MB of generic NetSuite references; open a single reference file only when needed), `planes/**` folders whose initiative is `Closed` or `Dismissed` in README §9 (open one only when the task builds on it, e.g. the hybrid on `Cotizaciones_especiales/`), `src/manifest.xml`, `src/Objects/Terceros/**`.
 
@@ -93,7 +105,7 @@ Skip by default (large or historical): `.opencode/skills/**` (5 MB of generic Ne
 - **Client script order (Slice 4)**: `customscript_cs_special_est_pricing` must stay within the first 10 client scripts in Scripted Records for Estimate and Sales Order. On the Sales Order it did not run until moved up; no error is shown, and on non-special forms it logs nothing by design.
 - **Special form on transforms is account configuration, not code (Slice 6)**: forms keep 384 → 386 → 385 (and normal → normal) with an inline, non-editable form field; special forms have no freight-term field. If that configuration changes, special rules stop applying to transformed records. README §6.
 - **Approval state (Slice 7.1)**: Estimate uses `custbody_sads_se_approval_status` (empty = pending; list values matched by name, never rename `Pendiente`/`Aprobada`); Sales Order uses native `orderstatus`. Any UI save of a special record (incl. XEDIT) resets to pending, so the approval action must run outside the UI context. Slice 7.2: the only approval path is the Suitelet `customscript_sl_se_approval` (native SO `approve` removed in VIEW and the APPROVE event blocked in UI on special forms). Approvers = users in the JSON list only (no Administrator exception; roles never read, the Suitelet and the UE run as Administrator). Empty or malformed list blocks every approval. The approver list lives only in the Suitelet parameter `custscript_sads_se_approvers`; the UE reads it through company preferences (button visibility only).
-- **Shared Logger category is a closed contract**: a module label must exist in both `customlist_sads_fama_module_type` and `sads_fama_logger.js` `MODULE_LABELS`, or it silently falls back to `Custom Module`. `Facturama_Integration/` is outside `sistema_margenes/*`; explicitly include the Logger file in deploy scope when used.
+- **Shared SADS Logger is unused**: no project script imports `sads_fama_logger.js` (Slice 9 dismissed, 2026-12-05). Read README §4.5 only if a future slice adopts it: its module label must exist in both `customlist_sads_fama_module_type` and `MODULE_LABELS`, and `Facturama_Integration/` needs an explicit deploy path.
 - `.gitignore` whitelists only `*.js`, `*.md`, `*.json`, `*.html`, `*.xml`, `.gitignore`. Other file types are silently untracked. `node_modules/` is excluded by the last rule; any new ignore must go after the `!` exceptions.
 
 ## 7. Known open issues (from code reading; confirm in sandbox before fixing)
