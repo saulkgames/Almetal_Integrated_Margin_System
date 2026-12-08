@@ -35,7 +35,7 @@ States mirror README §9 (single status source); update both in the same commit.
 | 4 | Rate/amount line consistency (3 slices) | Margin System | `planes/Consistencia_rate_amount/` | Closed |
 | 5 | Special Quotations System (9 slices) | Special Quotations | `planes/Cotizaciones_especiales/` | Closed: slices 1–8 delivered; Slice 9 Dismissed |
 | 6 | Single-transformation rule | Cross-cutting | `planes/Single_Transformation/` | Draft |
-| 7 | Form rule exemptions (`FRE-01`, 3 slices) | Cross-cutting | `planes/Form_Rule_Exemptions/` | In progress: slice 1/3 in review |
+| 7 | Form rule exemptions (`FRE-01`, 3 slices) | Cross-cutting | `planes/Form_Rule_Exemptions/` | In progress: slice 1/3 delivered (commit `5734658`); slice 2/3 tested and approved |
 
 ---
 
@@ -497,7 +497,7 @@ Reference: `planes/Single_Transformation/2026-12-05_single_transformation_slices
 ## 7. Form rule exemptions (FRE-01)
 Reference: `planes/Form_Rule_Exemptions/2026-12-08_form_rule_exemptions_slices.md`. Approved 2026-12-08; in progress.
 
-### Slice 1/3 — Pure rule and Jest
+### Slice 1/3 — Pure rule and Jest (commit `5734658`)
 | # | Case | Expected result | Status | Notes |
 |---|---|---|---|---|
 | 1 | Empty, blank, `null`, `[]` parameter | `{ ok: true, ids: [] }` | Ok | Local Jest, 2026-12-08 |
@@ -506,3 +506,40 @@ Reference: `planes/Form_Rule_Exemptions/2026-12-08_form_rule_exemptions_slices.m
 | 4 | `["384","385","386"]` | Kept as listed (no ID filter, requester decision) | Ok | Local Jest, 2026-12-08 |
 | 5 | Malformed JSON, object, number, string, `"abc"`, `-1`, `1.5`, `0`, blank, `null`, nested array, one bad entry | `ok: false`, `ids: []`, error text | Ok | Local Jest, 2026-12-08 |
 | 6 | `isExemptForm` with string, number, `[{value}]`, unlisted, empty form, empty list | Match only listed non-empty forms | Ok | Local Jest, 2026-12-08 |
+
+Final risks:
+
+| Risk | Basis | Consequence |
+|---|---|---|
+| Local tests only | Pure module, not called by any script yet | Account behavior is tested in slices 2/3 and 3/3 |
+| No ID filter | Requester decision, 2026-12-08 | A special form ID listed by mistake is exempt as written |
+
+Findings:
+- Parsing is strict and fails closed: one invalid entry voids the whole list.
+
+### Slice 2/3 — Client, `CS_Margin_System.js` `saveRecord` and `validateLine` (tested 2026-12-08)
+Reference: FRE-01. Parameter `custscript_alm_cs_exempt_forms` (company preference). Until slice 3/3 the server still blocks the save on listed forms (`ERR_VENTA_MONTO_CERO`, `ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`); that is expected.
+
+| # | Case | Expected result | Status | Notes |
+|---|---|---|---|---|
+| 1 | Parameter empty; Invoice on the Carta Porte form with a rate 0 line | Client alert "Venta en 0.00 no permitida"; save cancelled (current behavior) | Ok | Requester, 2026-12-08 |
+| 2 | Parameter `["<Carta Porte form ID>"]`; same Invoice, save | No client alert; console `[CM_DEBUG] Formulario exento (FRE-01): saveRecord ...`; server error page `ERR_VENTA_MONTO_CERO` | Ok | Requester, 2026-12-08 |
+| 3 | Listed form: line with amount ≠ rate × qty, commit the line | No "Inconsistencia de Línea" alert; line commits | Ok | Requester, 2026-12-08 |
+| 4 | Listed form: rate 0 typed by hand on a line | Record whether the rate stays 0 or reverts to the base price | Ok | Requester, 2026-12-08; reported Ok, no revert to the base price reported |
+| 5 | Listed form: discount above the limits | "Restricción de Margen Comercial" alert still blocks | Dismiss | 2026-12-08: discounts do not apply on the Carta Porte form (requester); hierarchy unchanged in code |
+| 6 | Unlisted normal form: rate 0 line and inconsistent line | Both alerts as today | Ok | Requester, 2026-12-08 |
+| 7 | Parameter `["abc"]` or malformed JSON; Carta Porte form | Rules apply (alerts as case 1); console `[CM_ERROR] custscript_alm_cs_exempt_forms inválido` | Ok | Requester, 2026-12-08 |
+| 8 | Listed Invoice created from a Sales Order | Insert/remove line and "Copy previous" still blocked (§2.7) | Ok | Requester, 2026-12-08 |
+
+Final risks:
+
+| Risk | Basis | Consequence |
+|---|---|---|
+| Server still blocks listed forms | Slice 3/3 pending | Carta Porte Invoices with a zero line cannot be saved until slice 3/3 is deployed |
+| Two independent parameters | Design (requester) | The CS and UE lists must match; a CS-only entry leaves the server blocking |
+| Listed forms accept 0.00 and inconsistent lines in the client | Requirement FRE-01 | The client no longer catches entry errors on those forms |
+| Case 4 reported as Ok without detail | Requester report | No revert reported; not confirmed on other price levels |
+
+Findings:
+- The Carta Porte form has no discounts, so the hierarchy case was not executable there.
+- A malformed parameter fails closed in the account (case 7).

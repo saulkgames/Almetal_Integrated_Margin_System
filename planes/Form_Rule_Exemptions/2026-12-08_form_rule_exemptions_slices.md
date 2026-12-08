@@ -35,9 +35,9 @@ Carta Porte invoices carry two lines (Carta Porte breakdown and invoice breakdow
 
 | # | Slice | Acceptance | Status |
 |---|---|---|---|
-| 0 | Plan, README §9, TESTS §7 (docs only) | Drift check clean | Approved |
-| 1/3 | Pure rule + Jest | `npm test` green: empty/blank → `[]`; `["123", 456]` → `['123','456']`; duplicates removed; malformed JSON, object, `"abc"`, `-1`, `1.5` → `ok:false`; `isExemptForm` with string, number and `[{value}]`; empty form → `false` | In review |
-| 2/3 | Client: `CS_Margin_System.js` + CS parameter | On a listed form a zero or inconsistent line commits and the client does not cancel the save; the server still blocks until slice 3; unlisted forms unchanged | Pending |
+| 0 | Plan, README §9, TESTS §7 (docs only) | Drift check clean | Delivered (with slice 1/3, commit `5734658`) |
+| 1/3 | Pure rule + Jest | `npm test` green: empty/blank → `[]`; `["123", 456]` → `['123','456']`; duplicates removed; malformed JSON, object, `"abc"`, `-1`, `1.5` → `ok:false`; `isExemptForm` with string, number and `[{value}]`; empty form → `false` | Delivered (commit `5734658`) |
+| 2/3 | Client: `CS_Margin_System.js` + CS parameter | On a listed form a zero or inconsistent line commits and the client does not cancel the save; the server still blocks until slice 3; unlisted forms unchanged | Tested and approved (2026-12-08) |
 | 3/3 | Server: `UE_Margin_System_Keeper.js` + UE parameter | On a listed form an Invoice with a zero line saves; unlisted forms blocked as today; malformed JSON → blocked | Pending |
 
 Order: client before server, so the server stays the authority while slice 2 is tested. One commit per slice after code and test approval; message cites `FRE-01, slice N/3`.

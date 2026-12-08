@@ -10,8 +10,9 @@
  * @RiotID - ares98
  */
 
-define(['N/ui/dialog', 'N/search', 'N/runtime', './CM_Margin_System_Core', './CM_Surcharge_System_Core', './CM_Nonzero_Sale_Rules'],
-    (dialog, search, runtime, core, surchargeCore, nonzeroRules) => {
+define(['N/ui/dialog', 'N/search', 'N/runtime', './CM_Margin_System_Core', './CM_Surcharge_System_Core', './CM_Nonzero_Sale_Rules',
+    './Form_Rule_Exemptions/domain/FRE_Form_Exemption_Rules'],
+    (dialog, search, runtime, core, surchargeCore, nonzeroRules, exemptRules) => {
 
         // Estado global para cachear límites y controlar el flujo de la UI
         const globalState = {
@@ -34,6 +35,48 @@ define(['N/ui/dialog', 'N/search', 'N/runtime', './CM_Margin_System_Core', './CM
                 return priceLevelId || 6;
             } catch (e) {
                 return 6;
+            }
+        };
+
+        /**
+         * Form rule exemptions (FRE-01, slice 2/3): company parameter `custscript_alm_cs_exempt_forms` (JSON array of
+         * form IDs) read once per page. Malformed or unreadable → empty list, so no form is exempt (fail closed).
+         */
+        let exemptFormIdsCache = null;
+        const getExemptFormIds = () => {
+            if (exemptFormIdsCache) return exemptFormIdsCache;
+            let rawValue = '';
+            try {
+                rawValue = runtime.getCurrentScript().getParameter({ name: exemptRules.CS_PARAMETER });
+            } catch (e) {
+                console.error(`[CM_ERROR] No se pudo leer ${exemptRules.CS_PARAMETER}; ningún formulario queda exento:`, e);
+                exemptFormIdsCache = [];
+                return exemptFormIdsCache;
+            }
+            const parsed = exemptRules.parseExemptFormIds(rawValue);
+            if (!parsed.ok) {
+                console.error(`[CM_ERROR] ${exemptRules.CS_PARAMETER} inválido (${parsed.error}); ningún formulario queda exento.`);
+            }
+            exemptFormIdsCache = parsed.ids;
+            return exemptFormIdsCache;
+        };
+
+        /**
+         * True when `customform` is in the exemption list. Only the nonzero-sale check (saveRecord) and the
+         * line-amount consistency check (validateLine) read it; every other rule ignores it. Fails closed (false).
+         */
+        const loggedExemptEntryPoints = {};
+        const isRuleExemptForm = (rec, entryPoint) => {
+            try {
+                const exempt = exemptRules.isExemptForm(getExemptFormIds(), rec.getValue({ fieldId: 'customform' }));
+                if (exempt && !loggedExemptEntryPoints[entryPoint]) {
+                    loggedExemptEntryPoints[entryPoint] = true;
+                    console.log(`[CM_DEBUG] Formulario exento (FRE-01): ${entryPoint} omite su regla (se registra una vez).`);
+                }
+                return exempt;
+            } catch (e) {
+                console.error('[CM_ERROR] isRuleExemptForm: no se pudo leer customform; se aplican las reglas:', e);
+                return false;
             }
         };
 
@@ -341,11 +384,13 @@ define(['N/ui/dialog', 'N/search', 'N/runtime', './CM_Margin_System_Core', './CM
             const itemType = rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'itemtype' });
             if (itemType === 'Group' || itemType === 'Kit' || itemType === 'EndGroup') return true;
 
-            // Consistency guard: applies to every priced line (subsidiary and 0% included).
+            // Consistency guard: applies to every priced line (subsidiary and 0% included), except on forms
+            // listed in custscript_alm_cs_exempt_forms (FRE-01). The discount hierarchy below still runs.
             const lineRate = parseFloat(rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'rate' })) || 0;
             const lineAmount = parseFloat(rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'amount' })) || 0;
             const lineQuantity = parseFloat(rec.getCurrentSublistValue({ sublistId: 'item', fieldId: 'quantity' })) || 0;
-            if (!core.isLineAmountConsistent({ rate: lineRate, amount: lineAmount, quantity: lineQuantity })) {
+            if (!isRuleExemptForm(rec, 'validateLine')
+                && !core.isLineAmountConsistent({ rate: lineRate, amount: lineAmount, quantity: lineQuantity })) {
                 dialog.alert({
                     title: 'Inconsistencia de Línea',
                     message: `El subtotal (${lineAmount}) no corresponde a Tarifa (${lineRate}) × Cantidad (${lineQuantity}). Revisa la línea.`
@@ -421,6 +466,8 @@ define(['N/ui/dialog', 'N/search', 'N/runtime', './CM_Margin_System_Core', './CM
             const rec = context.currentRecord;
             try {
                 if (!nonzeroRules.isSupportedRecordType(rec.type)) return true;
+                // FRE-01: forms listed in custscript_alm_cs_exempt_forms skip the nonzero-sale check.
+                if (isRuleExemptForm(rec, 'saveRecord')) return true;
 
                 const lineCount = rec.getLineCount({ sublistId: 'item' });
                 const lines = [];

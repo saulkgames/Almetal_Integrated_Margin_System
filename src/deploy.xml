@@ -4,6 +4,6 @@
         
     </files>
     <objects>
-        <path>~/Objects/*</path>
+        <path>~/Objects/Scripts/customscriptcs_margin_system.xml</path>
     </objects>
 </deploy>

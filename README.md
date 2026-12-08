@@ -51,13 +51,13 @@ Where each rule lives, by layer. Status of each initiative: §9. Terms: §10.
 | Layer | Capability | README § | Main code | Form set |
 |---|---|---|---|---|
 | Cross-cutting | Invoice item-line lock (UI only) | §2.7 | UE `lockInvoiceItemColumns`, `assertInvoiceLinesUnchanged`; CS `validateInsert`/`validateDelete`, `installCopyPreviousBlock` | Every Invoice form, Sales Order source |
-| Cross-cutting | Nonzero sale | §2.10 | `CM_Nonzero_Sale_Rules.js`; UE `assertNonzeroSale`; CS `saveRecord` | All |
+| Cross-cutting | Nonzero sale | §2.10 | `CM_Nonzero_Sale_Rules.js`; UE `assertNonzeroSale`; CS `saveRecord` | All (CS skips forms listed in `custscript_alm_cs_exempt_forms`, FRE-01) |
 | Cross-cutting | Single transformation (planned) | — | — | All (draft plan) |
 | Margin System | Discount hierarchy, freight-term penalty | §2.1, §2.2 | `CM_Margin_System_Core.js`; CS `evaluateLineRules`, `validateLine`; UE `beforeSubmit` (inline) | Normal |
 | Margin System | Cutting surcharge | §2.3 | `CM_Surcharge_System_Core.js`; CS `computeCutSurcharge` | Normal |
 | Margin System | Intercompany pricing | §2.4 | `core.isSubsidiaryCustomer`; CS `postSourcing` | Normal |
 | Margin System | Estimate conversion buttons | §2.5 | UE `hideEstimateOnlyButtons` | Normal |
-| Margin System | Line-amount consistency | §2.6 | `core.isLineAmountConsistent`; CS `validateLine`; UE `beforeSubmit` | Normal (skipped on special forms, §2.8) |
+| Margin System | Line-amount consistency | §2.6 | `core.isLineAmountConsistent`; CS `validateLine`; UE `beforeSubmit` | Normal (skipped on special forms, §2.8; CS skips forms listed in `custscript_alm_cs_exempt_forms`, FRE-01) |
 | Special Quotations | Margin bypass, subsidiary block | §2.8 | `core.isSpecialQuotationForm`; UE `resolveSpecialForm`; CS `isSpecialForm` | Special |
 | Special Quotations | Custom/zero line start | §2.9 | `Sistema_cotizaciones_especiales/entrypoints/CS_Special_Estimates_Line_Pricing.js` | Special Estimate, Sales Order |
 | Special Quotations | Approval state and action | §2.11, §2.12 | `domain/SE_Approval_Rules.js`, `entrypoints/SL_Special_Estimates_Approval.js`, `infrastructure/SE_Approval_Gateway.js` | Special Estimate, Sales Order |
@@ -203,7 +203,7 @@ If the customer has `custentity_alm_check_intercompania` = T:
 | `1` HOY, `3` 3 DIAS | `createcashsale`, `createinvoice` |
 
 ### 2.6 Line-amount consistency (`rate` × `quantity` = `amount`)
-Every non-`Group`/`Kit`/`EndGroup` line — including subsidiary and 0%-discount lines — must satisfy `|amount - rate * quantity| <= max(0.01, 0.01 * quantity)`. Enforced in CS `validateLine` (blocks line commit with alert) and in UE `beforeSubmit` (throws `ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`).
+Every non-`Group`/`Kit`/`EndGroup` line — including subsidiary and 0%-discount lines — must satisfy `|amount - rate * quantity| <= max(0.01, 0.01 * quantity)`. Enforced in CS `validateLine` (blocks line commit with alert) and in UE `beforeSubmit` (throws `ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`). Form exemption (FRE-01, slice 2/3): CS `validateLine` skips this check on forms listed in the company parameter `custscript_alm_cs_exempt_forms` (JSON array of form IDs; malformed = no form exempt); the discount hierarchy still runs. The UE check still applies until slice 3/3.
 
 ### 2.7 Invoice item-line lock (UI only)
 Every Invoice whose `createdfrom` is a Sales Order (resolved server-side in UE `beforeLoad` with `search.lookupFields({type:'transaction', columns:['recordtype']})` = `salesorder`), on any custom form, shows the main `item` sublist columns as read-only: `item`, `quantity`, `units`, `price`, `rate`, `amount`, `grossamt` (gross amount), `tax1amt` (tax amount), `custcol_mergn_desc_solicitado` (constant `INVOICE_LOCKED_ITEM_COLUMNS`; `FieldDisplayType.DISABLED`, because `INLINE` hides these columns on the Invoice form). Applies only in CREATE/EDIT and `USER_INTERFACE` execution context. Header fields, other sublists, Invoices with another or no source, and Cash Sale are unchanged. If the source-type lookup throws an error, the Invoice is treated as locked (fail closed). The lock runs first in `beforeLoad`, independent of the margin fields and of any later form-specific bypass. It applies to the three Special Quotation Invoice forms as well (§5.8).
@@ -276,7 +276,7 @@ Business rule: no item or material may be sold at 0.00. It applies to Estimate, 
 
 Server authority: UE `beforeSubmit` `assertNonzeroSale`, after `assertInvoiceLinesUnchanged` and before the special-form early return, outside the margin `try/catch`; error `ERR_VENTA_MONTO_CERO` with the line numbers and fields. Pure rule: `CM_Nonzero_Sale_Rules.js` (§4.8). Traces: `log.debug` `[CM_DEBUG] assertNonzeroSale` on every UI save (record type, item types, totals, findings); `log.audit` `[CM_WARN]` per block.
 
-Accepted risks (requester, 2026-12-02): any UI edit of a historical transaction with a zero-value line is blocked, including posted Invoices; an Invoice created from a Sales Order with zero-value lines cannot be saved until the Sales Order is fixed (the lines are locked by §2.7). Not covered: CSV, web services, scripts. The `itemtype` values of the closed list were not individually reported from the account logs. UI warning before submit (Slice 5.2): CS `saveRecord`, on every form (it never calls `isSpecialForm`), checks committed sellable lines only and, when one is at 0.00, shows an alert with the same message and cancels the save, keeping the entered data. The header totals check stays server-side (they can be recalculated after the line commit). Fails open (`[CM_ERROR] saveRecord`); the User Event remains the authority. Trace: `[CM_DEBUG] saveRecord` in the console. Depends on the margin CS position in Scripted Records (level 1 per requester).
+Accepted risks (requester, 2026-12-02): any UI edit of a historical transaction with a zero-value line is blocked, including posted Invoices; an Invoice created from a Sales Order with zero-value lines cannot be saved until the Sales Order is fixed (the lines are locked by §2.7). Not covered: CSV, web services, scripts. The `itemtype` values of the closed list were not individually reported from the account logs. UI warning before submit (Slice 5.2): CS `saveRecord`, on every form (it never calls `isSpecialForm`), checks committed sellable lines only and, when one is at 0.00, shows an alert with the same message and cancels the save, keeping the entered data. The header totals check stays server-side (they can be recalculated after the line commit). Fails open (`[CM_ERROR] saveRecord`); the User Event remains the authority. Trace: `[CM_DEBUG] saveRecord` in the console. Depends on the margin CS position in Scripted Records (level 1 per requester). Form exemption (FRE-01, slice 2/3): CS `saveRecord` returns `true` without checking lines on forms listed in `custscript_alm_cs_exempt_forms` (trace `[CM_DEBUG] Formulario exento (FRE-01): saveRecord`); UE `assertNonzeroSale` still blocks until slice 3/3.
 
 Account test results (requester, 2026-12-02):
 
@@ -423,7 +423,7 @@ Imports: `N/search`, `N/runtime`, `N/error`, `N/record`, `N/url`, `N/ui/serverWi
 Errors thrown: `ERR_FACTURA_LINEAS_BLOQUEADAS` (Invoice line lock, EDIT), `ERR_VENTA_MONTO_CERO` (nonzero-sale rule, all forms), `ERR_COTIZACION_ESPECIAL_SUBSIDIARIA` and `ERR_COTIZACION_ESPECIAL_CLIENTE_NO_VERIFICADO` and `ERR_OV_ESPECIAL_NO_EDITABLE`, `ERR_OV_ESPECIAL_APROBACION_NATIVA`, `ERR_ESPECIAL_ORIGEN_INVALIDO`, `ERR_ESPECIAL_ORIGEN_NO_VERIFICADO` and `ERR_ESPECIAL_ORIGEN_PENDIENTE` (special forms), `ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`, `ERR_CAPACIDAD_ARTICULO_EXCEDIDA`, `ERR_LIMITE_CLIENTE_EXCEDIDO`, `ERR_LIMITE_USUARIO_EXCEDIDO`; any other exception is wrapped as `ERR_SISTEMA_MARGENES`.
 
 ### 4.2 `CS_Margin_System.js` — Client Script 2.1
-Imports: `N/ui/dialog`, `N/search`, `N/runtime`, `./CM_Margin_System_Core`, `./CM_Surcharge_System_Core`, `./CM_Nonzero_Sale_Rules`. Entry points: `pageInit`, `fieldChanged`, `postSourcing`, `validateLine`, `validateInsert`, `validateDelete`, `saveRecord`.
+Imports: `N/ui/dialog`, `N/search`, `N/runtime`, `./CM_Margin_System_Core`, `./CM_Surcharge_System_Core`, `./CM_Nonzero_Sale_Rules`, `./Form_Rule_Exemptions/domain/FRE_Form_Exemption_Rules`. Entry points: `pageInit`, `fieldChanged`, `postSourcing`, `validateLine`, `validateInsert`, `validateDelete`, `saveRecord`.
 
 `globalState`: `limiteCliente`, `limiteUsuario`, `reduccionServicioActual`, `nivelesEnvio {noEnvio, envioHoy, envioDias}`, `isRecalculating`, `terminoEntregaAnterior`, `configSobrecargos`, `esSubsidiaria`, `isLoadingCustomer`.
 
@@ -438,8 +438,8 @@ Imports: `N/ui/dialog`, `N/search`, `N/runtime`, `./CM_Margin_System_Core`, `./C
 | `backupBasePrice` | helper | Clears discount and applied margin; `rate` → `custcol_precio_sin_margen` |
 | `validateInsert` / `validateDelete` | `item` sublist Insert / Remove | When hidden flag `custpage_alm_inv_line_lock` is set (Sales-Order-created Invoice): alert and `false` (action cancelled); otherwise `true` (§2.7) |
 | `installCopyPreviousBlock` | `pageInit` (first, before the required-field check) | When the flag is set: capture-phase `click` listener on `document` cancels clicks on `#item_copy` with an alert; unsupported DOM hook (§2.7) |
-| `saveRecord` | Save, every form (no special-form guard) | Alert and cancel when a committed sellable line has `rate` or `amount` at 0.00 (§2.10); lines only; fails open |
-| `validateLine` | line commit | Blocks when `isLineAmountConsistent` fails (all priced lines) or when `validateMarginRule` fails (non-subsidiary with discount > 0) |
+| `saveRecord` | Save, every form (no special-form guard) | Skipped on exempt forms (`isRuleExemptForm`, FRE-01). Otherwise alert and cancel when a committed sellable line has `rate` or `amount` at 0.00 (§2.10); lines only; fails open |
+| `validateLine` | line commit | Blocks when `isLineAmountConsistent` fails (all priced lines; skipped on exempt forms, FRE-01) or when `validateMarginRule` fails (non-subsidiary with discount > 0) |
 | `handleCustomerChange` | helper | Promise chain: customer → service-level record; sets `custbody_curr_cust_discount_limit`, `custbody_customer_level_service_rec`, `globalState` |
 | `handleTermsChange` | Freight-term change | §2.2; can trigger programmatic line recalculation even when UE displays Invoice columns as `DISABLED` |
 | `convertLinesForCustomerType` | Customer-type change | Converts existing lines to the appropriate price level; this programmatic path is not blocked by the UE's `DISABLED` display type (§2.7) |
@@ -447,6 +447,7 @@ Imports: `N/ui/dialog`, `N/search`, `N/runtime`, `./CM_Margin_System_Core`, `./C
 | `processLineRecalculation` | helper | Caps discount, recomputes surcharge (`computeCutSurcharge`), `amount`, `rate`, margin fields, and commits lines; the UE's `DISABLED` display type does not block this programmatic Client Script path (§2.7) |
 | `evaluateLineRules` | helper | §3.3 |
 | `getSubsidiaryPriceLevel` | helper | Reads `custscript_alm_price_lvl_subsidiaria`, default `6` |
+| `getExemptFormIds` / `isRuleExemptForm` | helper | FRE-01: reads `custscript_alm_cs_exempt_forms` once per page (malformed → `[CM_ERROR]`, no form exempt); compares `customform`; fails closed (`false`). Read only by `saveRecord` and the consistency check of `validateLine` |
 
 Design notes (moved from the deleted release notes `sistema_margenes/*.md` on 2026-12-07; each item checked against the code that day):
 
@@ -503,7 +504,7 @@ No imports. Exports `SUPPORTED_RECORD_TYPES`, `SELLABLE_ITEM_TYPES`, `HEADER_TOT
 - Governance: record the approximate units per entry point, as in §4.1.
 
 ### 4.10 `Form_Rule_Exemptions/domain/FRE_Form_Exemption_Rules.js` — Custom Module 2.1
-No imports. Exports `CS_PARAMETER` (`custscript_alm_cs_exempt_forms`), `UE_PARAMETER` (`custscript_alm_ue_exempt_forms`), `EXEMPTED_RULES`, `parseExemptFormIds(raw)` (strict JSON array of form IDs as digit strings or positive integers; empty = `[]`; any invalid entry invalidates the whole list, so no form is exempt) and `isExemptForm(ids, formId)` (string, number or `[{ value }]`). 0 governance. FRE-01 slice 1/3: not yet called by any script (slices 2/3 and 3/3).
+No imports. Exports `CS_PARAMETER` (`custscript_alm_cs_exempt_forms`), `UE_PARAMETER` (`custscript_alm_ue_exempt_forms`), `EXEMPTED_RULES`, `parseExemptFormIds(raw)` (strict JSON array of form IDs as digit strings or positive integers; empty = `[]`; any invalid entry invalidates the whole list, so no form is exempt) and `isExemptForm(ids, formId)` (string, number or `[{ value }]`). 0 governance. Used by CS `saveRecord` and `validateLine` (FRE-01 slice 2/3); UE pending (slice 3/3).
 
 ---
 
@@ -513,7 +514,7 @@ No imports. Exports `CS_PARAMETER` (`custscript_alm_cs_exempt_forms`), `UE_PARAM
 | Script ID | Type | Deployments (record) | Notes |
 |---|---|---|---|
 | `customscriptue_margin_system_keeper` | usereventscript | `customdeploy_ue_margyn_system_keeper` (ESTIMATE), `_so`, `_inv`, `_cs` | `runasrole=ADMINISTRATOR`, `allroles=T`; the `_inv` deployment also applies the general UI-only Invoice item-line lock (§2.7) |
-| `customscriptcs_margin_system` | clientscript | `customdeploy_cs_margyn_system` (ESTIMATE), `_so`, `_inv`, `_cs` | Param `custscript_alm_price_lvl_subsidiaria` (INTEGER, COMPANY, default `6`) |
+| `customscriptcs_margin_system` | clientscript | `customdeploy_cs_margyn_system` (ESTIMATE), `_so`, `_inv`, `_cs` | Params `custscript_alm_price_lvl_subsidiaria` (INTEGER, COMPANY, default `6`), `custscript_alm_cs_exempt_forms` (TEXT, COMPANY, empty; FRE-01 JSON array of exempt form IDs) |
 | `customscript_cs_special_est_pricing` | clientscript | `customdeploy_cs_se_pricing_est` (ESTIMATE), `customdeploy_cs_se_pricing_so` (SALESORDER) | Slice 4 (§2.9); execution context `USERINTERFACE`; acts only on forms 384/386; must stay within the first 10 client scripts in Scripted Records |
 | `customscript_sl_se_approval` | suitelet | `customdeploy_sl_se_approval` | Slice 7.2 (§2.12); `runasrole=ADMINISTRATOR`, `allroles=T` (authorization in code); param `custscript_sads_se_approvers` (TEXT, Company, default `["1828"]`) |
 | `customscript_drt_ci_costo_venta_cs` | clientscript (legacy) | None (former `customdeploy_drt_ci_costo_venta_cs`, `_in_cs`, `_cs_cs`, `_es_cs` deleted) | Script record XML removed from the project (2026-12); the record remains in the account. Its `.js` stays in the repo, out of deploy scope |
@@ -648,6 +649,7 @@ suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/CS_Margin_System.
 | 2026-12-04 | Special Quotations slice 7.3 (slice 7/9): special Sales Order 386 only from a special Estimate 384 and special Invoice 385 only from a special Sales Order 386 (UE `assertSpecialOrigin` in `beforeLoad` and `beforeSubmit` CREATE, UI only; direct creation and Make Copy rejected; `ERR_ESPECIAL_ORIGEN_INVALIDO`, `ERR_ESPECIAL_ORIGEN_NO_VERIFICADO`); deployed and account-tested (7/7 cases) — §2.13 |
 | 2026-12-05 | Special Quotations slice 8 (slice 8/9): a pending special Estimate/Sales Order cannot transform to its special target (`ERR_ESPECIAL_ORIGEN_PENDIENTE`, source approval in `assertSpecialOrigin`); `createsalesord` removed in VIEW while the special Estimate is pending; delete/void/cancel not restricted (RN-09 amended by the requester); UI only, special targets only; deployed and account-tested (7/7 cases) — §2.14 |
 | 2026-12-07 | Documentation restructure (7 steps): project renamed to Almetal Sales Transaction Customization (paths and IDs unchanged); objective, scope and admission rule; capability map §0, initiatives §9, glossary §10; auth ID `Almetal_PRD_Admin`; stale `sistema_margenes/*.md` removed (verified notes in §4.2); `planes/` policy §1.1, docs ownership and drift check §1.2, code layout §1.3, User Event convention §4.9; `.opencode/commands/sync-agents.md` runs the drift check |
+| 2026-12-08 | Form rule exemptions (`FRE-01`): slice 1/3 pure rule `FRE_Form_Exemption_Rules.js` (`5734658`); slice 2/3 CS `saveRecord` and `validateLine` skip the nonzero-sale and consistency checks on forms listed in `custscript_alm_cs_exempt_forms`; account-tested (7 Ok, 1 dismissed) — §2.6, §2.10, §4.2 |
 
 ---
 
@@ -664,7 +666,7 @@ Single source of status. Other files point here. Status values and folder rules:
 | 6 | Single-transformation rule | Cross-cutting | `planes/Single_Transformation/` | §6 | Draft (requester review pending) |
 | 7 | User Event automations | Automation | Not created | — | Backlog |
 | 8 | Hybrid Margin System + Special Quotations | Hybrid | Not created | — | Backlog |
-| 9 | Form rule exemptions (`FRE-01`, 3 slices) | Cross-cutting | `planes/Form_Rule_Exemptions/` | §7 | In progress: slice 1/3 in review |
+| 9 | Form rule exemptions (`FRE-01`, 3 slices) | Cross-cutting | `planes/Form_Rule_Exemptions/` | §7 | In progress: slice 1/3 delivered (commit `5734658`); slice 2/3 tested and approved |
 
 ---
 
