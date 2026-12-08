@@ -32,7 +32,7 @@ Agent rules and task routing: see `AGENTS.md`. Test cases and results: see `TEST
 | Section | Content |
 |---|---|
 | §0 | Capability map and form sets |
-| §1 | Repository layout |
+| §1 | Repository layout; `planes/` policy (§1.1); documentation ownership and drift check (§1.2) |
 | §2 | Business rules |
 | §3 | Formulas |
 | §4 | Script reference |
@@ -85,7 +85,7 @@ Special form IDs are hard-coded in `core.isSpecialQuotationForm` and were suppli
 ├── README.md                         # This reference
 ├── TESTS.md                          # Test log: cases (Ok/Dismiss/Pending), final risks and findings per plan and slice
 ├── Margin_System_Diagnostic_Report.md# 2026-11-24 diagnosis: legacy CS overwrote rate on line commit
-├── planes/                           # Implementation plans
+├── planes/                           # Implementation plans, one folder per initiative (§1.1)
 │   ├── Soporte_Intercompania/        # historical: 2026-11-24 intercompany refactor plan, plan v2, prompt v1
 │   ├── Consistencia_rate_amount/     # historical: 2026-12-01 rate/amount consistency slices 1..3 of 3
 │   ├── Cotizaciones_especiales/      # ACTIVE: Special Quotations plan v3, 9-slice index, Slice 2 detail, TOTP research
@@ -117,6 +117,36 @@ Special form IDs are hard-coded in `core.isSpecialQuotationForm` and were suppli
         ├── Terceros/                 # Third-party (DRT) fields (legacy script record XML removed 2026-12)
         └── customlist_* / customrecord_*.xml
 ```
+
+### 1.1 `planes/` usage policy
+| Rule | Content |
+|---|---|
+| One folder per initiative | `planes/<Initiative>/`; no loose files at the root of `planes/`. New folders use English `Pascal_Snake` names (e.g. `Hybrid_Margin_Quotes/`). Existing folders keep their names. |
+| File names | `YYYY-MM-DD_<topic>_<type>.md`, `type` ∈ `plan_vN`, `slices`, `slice_N_detail`, `research`, `prompt` |
+| Index | Each folder has one `*_slices.md` with a `Control` block: date, status, source reference, layer (§0), TESTS section |
+| Status values | `Backlog` (README §9 only, no folder yet), `Draft`, `Approved`, `In progress`, `Closed`, `Dismissed`; the folder index, README §9 and the TESTS plan table always show the same value |
+| Versions | One active plan version per folder; superseded versions move to `planes/<Initiative>/archive/` |
+| Closing | Set `Closed` or `Dismissed` in the index and README §9; agents skip closed folders by default (AGENTS §3) |
+| File types | Only `.md` is tracked (`.gitignore`); a PDF or image needs a `.md` summary beside it (e.g. `2026-12-01_totp_authenticator_research.md` for its untracked `.pdf`) |
+| Forbidden | Deployable code; confidential data (RFC, bank accounts, balances, payroll, customer or vendor data) |
+| Scope | Applies to folders created or reopened from 2026-12-07; closed historical folders (`Soporte_Intercompania/`, `Consistencia_rate_amount/`, `Cotizaciones_especiales/`) are exempt |
+
+### 1.2 Documentation ownership and drift check
+| Fact | Single owner | Other files |
+|---|---|---|
+| Initiative and slice status | README §9 | Point to it; TESTS plan table mirrors it; plan `Control` block mirrors it |
+| Business rules and behavior | README §2, §4 | AGENTS gives a one-line summary with the § |
+| Test cases, final risks, findings | `TESTS.md` | README §2 keeps at most a one-line result and the date |
+| Agent rules, routing, gotchas | `AGENTS.md` | — |
+| Object IDs | README §5 | — |
+| Auth ID, deploy scope | `project.json`, `src/deploy.xml` | Docs quote them; on mismatch the file wins |
+
+Drift check (run before every commit that touches code, plans or docs; report mismatches before committing):
+1. `project.json` `defaultAuthId` equals the auth ID in README §7, AGENTS §2 and the TESTS purpose.
+2. Every repository path quoted in backticks in README, AGENTS and TESTS exists (globs, `N/*` modules and relative `define` paths excepted).
+3. Each initiative shows the same status in README §9, the TESTS plan table and its `planes/` `Control` block.
+4. Every script object in `src/Objects/Scripts/` appears in README §5.1, and every `.js` under `sistema_margenes/` appears in README §1 or §4.
+5. No `.md` file under `src/`.
 
 ---
 

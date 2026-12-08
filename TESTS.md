@@ -22,6 +22,8 @@ Sources: requester test reports in the work sessions, README §2 and §8.2, plan
 6. Before the slice commit, close the section with `Final risks` (statement, basis, consequence) and `Findings` (verified facts learned: ids, platform behavior, deploy issues). Mark inferences as inferences.
 7. Keep README §2 test summaries and this file consistent; if they conflict, ask the requester and fix the wrong one. Do not copy confidential data (RFC, bank data, balances, payroll, customer/vendor data) or real record ids beyond what a test needs.
 8. This file is part of the slice commit (AGENTS §1). New plans get their own top-level section in the order of the table below.
+9. Cross-cutting rules (README §0) need cases on at least one normal form and one special form, plus one hybrid form once that set exists, and a non-UI channel case when the rule claims or excludes it (e.g. CSV).
+10. Plan states in the table below mirror README §9; change both in the same commit (README §1.2).
 
 States mirror README §9 (single status source); update both in the same commit.
 
