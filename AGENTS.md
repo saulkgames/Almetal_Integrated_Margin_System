@@ -18,12 +18,12 @@ Always-loaded context for AI agents. Keep it short. Full object catalog, math an
 - **Verification**: After a code change, re-read every caller of the changed function (see §3) and run `suitecloud project:validate` if the CLI is available.
 
 ## 2. Project snapshot
-- NetSuite SDF `ACCOUNTCUSTOMIZATION`. SDF root `src/` (`suitecloud.config.js`). Auth ID `Almetal-PR-Saul` (`project.json`, production).
+- NetSuite SDF `ACCOUNTCUSTOMIZATION`. SDF root `src/` (`suitecloud.config.js`). Auth ID `Almetal_PRD_Admin` (`project.json` `defaultAuthId`, production; `project.json` wins over any doc).
 - Project: **Almetal Sales Transaction Customization** (formerly Almetal Integrated Margin System; folder, `<projectname>`, `sistema_margenes/` and all IDs keep the old name). Objective, description, scope and admission rule: README top sections.
 - Layers: (1) cross-cutting rules on every form; (2) Margin System on normal forms; (3) Special Quotations on special forms; (4) automations (User Event) and hybrid flows (new forms). Covered records: `estimate`, `salesorder`, `invoice`, `cashsale`.
 - Status of every initiative: README §9 (single source; do not repeat status here). Layers, rules by layer and form sets (normal, special `384`/`386`/`385`, hybrid pending): README §0.
 - `src/deploy.xml` scope: `~/FileCabinet/SuiteScripts/sistema_margenes/*`, `~/Objects/*`. Legacy `drt_ci_costo_venta_cs.js` stays in the repo but is out of deploy scope.
-- All active code lives in `src/FileCabinet/SuiteScripts/sistema_margenes/` (4 margin files plus `Sistema_cotizaciones_especiales/{entrypoints,domain}/` for Special Quotations).
+- All active code lives in `src/FileCabinet/SuiteScripts/sistema_margenes/` (5 root modules: `UE_Margin_System_Keeper.js`, `CS_Margin_System.js`, `CM_Margin_System_Core.js`, `CM_Surcharge_System_Core.js`, `CM_Nonzero_Sale_Rules.js`; plus `Sistema_cotizaciones_especiales/{entrypoints,domain,infrastructure}/` for Special Quotations). Jest tests in `test/` (`npm test`).
 
 ## 3. Context routing (read only what the task needs)
 | Task | Read | Also update |
@@ -104,7 +104,7 @@ Skip by default (large or historical): `.opencode/skills/**` (5 MB of generic Ne
 
 ## 8. Commands
 - `suitecloud project:validate` — validate manifest, objects and dependencies.
-- `suitecloud project:deploy` — full deploy to `Almetal-PR-Saul` (explicit request only).
+- `suitecloud project:deploy` — full deploy to `Almetal_PRD_Admin` (explicit request only).
 - `suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/<file>.js"` — single-file upload (explicit request only).
 - OpenCode commands: `.opencode/commands/validate-ns.md`, `.opencode/commands/sync-agents.md`.
 

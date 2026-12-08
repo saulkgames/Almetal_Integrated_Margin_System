@@ -92,7 +92,10 @@ Special form IDs are hard-coded in `core.isSpecialQuotationForm` and were suppli
 │   └── Single_Transformation/        # DRAFT: 2026-12-05 single-transformation rule slice plan (requester review pending)
 ├── .opencode/                        # OpenCode config: commands/, skills/ (generic NetSuite references, ~5 MB)
 ├── opencode.json                     # OpenCode models and bash permissions
-├── project.json                      # defaultAuthId = Almetal-PR-Saul
+├── package.json, package-lock.json   # Jest dev dependency (`npm test`)
+├── jest.config.js                    # Node environment; setup `test/setup/amd-shim.js`
+├── test/                             # Jest unit tests (`CM_Margin_System_Core.test.js`) and AMD `define` shim (`setup/`)
+├── project.json                      # defaultAuthId = Almetal_PRD_Admin
 ├── suitecloud.config.js              # defaultProjectFolder = src
 └── src/
     ├── deploy.xml                    # Deploy scope
@@ -107,11 +110,11 @@ Special form IDs are hard-coded in `core.isSpecialQuotationForm` and were suppli
     │       ├── CM_Margin_System_Core.js     # Pure margin math, line-amount consistency + subsidiary detection
     │       ├── CM_Surcharge_System_Core.js  # Pure cutting-surcharge math
     │       ├── CM_Nonzero_Sale_Rules.js     # Pure nonzero-sale rule (all forms, §2.10)
-    │       ├── Sistema_cotizaciones_especiales/  # Special Quotations (entrypoints/, domain/); Slice 4 line pricing
+    │       ├── Sistema_cotizaciones_especiales/  # Special Quotations (entrypoints/, domain/, infrastructure/)
     │       └── *.md                         # Early release notes (stale IDs; historical only)
     └── Objects/
         ├── Custom Fields/{Custbody,Custcol,Custentity,Custitem}/   # Fields owned by this project
-        ├── Scripts/                  # customscriptue_margin_system_keeper, customscriptcs_margin_system
+        ├── Scripts/                  # customscriptue_margin_system_keeper, customscriptcs_margin_system, customscript_cs_special_est_pricing, customscript_sl_se_approval
         ├── Terceros/                 # Third-party (DRT) fields (legacy script record XML removed 2026-12)
         └── customlist_* / customrecord_*.xml
 ```
@@ -544,7 +547,7 @@ suitecloud project:deploy
 ```bash
 suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/CS_Margin_System.js"
 ```
-- Deploy target: `Almetal-PR-Saul` (production). Prefer a sandbox auth ID for tests.
+- Deploy target: `Almetal_PRD_Admin` (`project.json` `defaultAuthId`; production). Prefer a sandbox auth ID for tests.
 - `sistema_margenes/*` also uploads the `.md` notes to the File Cabinet.
 
 ---
