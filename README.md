@@ -89,7 +89,8 @@ Special form IDs are hard-coded in `core.isSpecialQuotationForm` and were suppli
 │   ├── Soporte_Intercompania/        # historical: 2026-11-24 intercompany refactor plan, plan v2, prompt v1
 │   ├── Consistencia_rate_amount/     # historical: 2026-12-01 rate/amount consistency slices 1..3 of 3
 │   ├── Cotizaciones_especiales/      # ACTIVE: Special Quotations plan v3, 9-slice index, Slice 2 detail, TOTP research
-│   └── Single_Transformation/        # DRAFT: 2026-12-05 single-transformation rule slice plan (requester review pending)
+│   ├── Single_Transformation/        # DRAFT: 2026-12-05 single-transformation rule slice plan (requester review pending)
+│   └── Form_Rule_Exemptions/         # IN PROGRESS: 2026-12-08 per-form exemption from nonzero sale and line consistency (FRE-01)
 ├── .opencode/                        # OpenCode config: commands/, skills/ (generic NetSuite references, ~5 MB)
 ├── opencode.json                     # OpenCode models and bash permissions
 ├── package.json, package-lock.json   # Jest dev dependency (`npm test`)
@@ -110,7 +111,8 @@ Special form IDs are hard-coded in `core.isSpecialQuotationForm` and were suppli
     │       ├── CM_Margin_System_Core.js     # Pure margin math, line-amount consistency + subsidiary detection
     │       ├── CM_Surcharge_System_Core.js  # Pure cutting-surcharge math
     │       ├── CM_Nonzero_Sale_Rules.js     # Pure nonzero-sale rule (all forms, §2.10)
-    │       └── Sistema_cotizaciones_especiales/  # Special Quotations (entrypoints/, domain/, infrastructure/)
+    │       ├── Sistema_cotizaciones_especiales/  # Special Quotations (entrypoints/, domain/, infrastructure/)
+    │       └── Form_Rule_Exemptions/domain/      # FRE-01 pure rule: per-form exemption list (§4.10)
     └── Objects/
         ├── Custom Fields/{Custbody,Custcol,Custentity,Custitem}/   # Fields owned by this project
         ├── Scripts/                  # customscriptue_margin_system_keeper, customscriptcs_margin_system, customscript_cs_special_est_pricing, customscript_sl_se_approval
@@ -500,6 +502,9 @@ No imports. Exports `SUPPORTED_RECORD_TYPES`, `SELLABLE_ITEM_TYPES`, `HEADER_TOT
 - Context: state which execution contexts the script handles (UI only or also CSV, web services, scripts) and whether each read fails open or closed.
 - Governance: record the approximate units per entry point, as in §4.1.
 
+### 4.10 `Form_Rule_Exemptions/domain/FRE_Form_Exemption_Rules.js` — Custom Module 2.1
+No imports. Exports `CS_PARAMETER` (`custscript_alm_cs_exempt_forms`), `UE_PARAMETER` (`custscript_alm_ue_exempt_forms`), `EXEMPTED_RULES`, `parseExemptFormIds(raw)` (strict JSON array of form IDs as digit strings or positive integers; empty = `[]`; any invalid entry invalidates the whole list, so no form is exempt) and `isExemptForm(ids, formId)` (string, number or `[{ value }]`). 0 governance. FRE-01 slice 1/3: not yet called by any script (slices 2/3 and 3/3).
+
 ---
 
 ## 5. Object catalog
@@ -659,6 +664,7 @@ Single source of status. Other files point here. Status values and folder rules:
 | 6 | Single-transformation rule | Cross-cutting | `planes/Single_Transformation/` | §6 | Draft (requester review pending) |
 | 7 | User Event automations | Automation | Not created | — | Backlog |
 | 8 | Hybrid Margin System + Special Quotations | Hybrid | Not created | — | Backlog |
+| 9 | Form rule exemptions (`FRE-01`, 3 slices) | Cross-cutting | `planes/Form_Rule_Exemptions/` | §7 | In progress: slice 1/3 in review |
 
 ---
 

@@ -35,6 +35,7 @@ States mirror README §9 (single status source); update both in the same commit.
 | 4 | Rate/amount line consistency (3 slices) | Margin System | `planes/Consistencia_rate_amount/` | Closed |
 | 5 | Special Quotations System (9 slices) | Special Quotations | `planes/Cotizaciones_especiales/` | Closed: slices 1–8 delivered; Slice 9 Dismissed |
 | 6 | Single-transformation rule | Cross-cutting | `planes/Single_Transformation/` | Draft |
+| 7 | Form rule exemptions (`FRE-01`, 3 slices) | Cross-cutting | `planes/Form_Rule_Exemptions/` | In progress: slice 1/3 in review |
 
 ---
 
@@ -490,3 +491,18 @@ Findings recorded before the dismissal (README §4.5, §5.2):
 
 ## 6. Single-transformation rule
 Reference: `planes/Single_Transformation/2026-12-05_single_transformation_slices.md`. Draft; requester review pending. No cases yet.
+
+---
+
+## 7. Form rule exemptions (FRE-01)
+Reference: `planes/Form_Rule_Exemptions/2026-12-08_form_rule_exemptions_slices.md`. Approved 2026-12-08; in progress.
+
+### Slice 1/3 — Pure rule and Jest
+| # | Case | Expected result | Status | Notes |
+|---|---|---|---|---|
+| 1 | Empty, blank, `null`, `[]` parameter | `{ ok: true, ids: [] }` | Ok | Local Jest, 2026-12-08 |
+| 2 | `["123", 456]` | `['123','456']` | Ok | Local Jest, 2026-12-08 |
+| 3 | Trimmed entries and duplicates | Single `'123'` | Ok | Local Jest, 2026-12-08 |
+| 4 | `["384","385","386"]` | Kept as listed (no ID filter, requester decision) | Ok | Local Jest, 2026-12-08 |
+| 5 | Malformed JSON, object, number, string, `"abc"`, `-1`, `1.5`, `0`, blank, `null`, nested array, one bad entry | `ok: false`, `ids: []`, error text | Ok | Local Jest, 2026-12-08 |
+| 6 | `isExemptForm` with string, number, `[{value}]`, unlisted, empty form, empty list | Match only listed non-empty forms | Ok | Local Jest, 2026-12-08 |
