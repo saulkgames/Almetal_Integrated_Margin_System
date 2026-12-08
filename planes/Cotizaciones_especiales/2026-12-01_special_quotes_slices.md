@@ -211,6 +211,8 @@ The existing margin User Event and Client Script are used instead of new scripts
 
 ## Slice 9 — Shared Logger integration
 
+**Status (2026-12-05):** dismissed by the requester (2026-12-05): not to be implemented. Tasks and acceptance below are kept for history only.
+
 **Files:** `Facturama_Integration/lib/sads_fama_logger.js`, SDF deploy scope, Logger list/module objects.
 
 ### Tasks

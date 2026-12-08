@@ -2,9 +2,9 @@
 
 NetSuite SuiteCloud Development Framework (SDF) project that controls margin discounts, cutting surcharges and intercompany pricing on sales transactions (`estimate`, `salesorder`, `invoice`, `cashsale`), and locks the item lines of Invoices created from a Sales Order (UI only, §2.7).
 
-In progress: the Special Quotations System (special Estimate, Sales Order and Invoice forms with approval flow), delivered in 9 slices under `planes/Cotizaciones_especiales/`. Slices 2 (Invoice item-line lock), 3 (margin bypass on special forms), 4 (Custom/zero starting price, §2.9), 5 (nonzero-sale rule, §2.10) 7.1 (approval state, §2.11), 7.2 (approval action, §2.12) 7.3 (transform-only origin, §2.13) and 8 (transform only when approved, §2.14) are implemented; Slice 6 closed without code; Slice 9 is not in the code yet.
+In progress: the Special Quotations System (special Estimate, Sales Order and Invoice forms with approval flow), delivered in 9 slices under `planes/Cotizaciones_especiales/`. Slices 2 (Invoice item-line lock), 3 (margin bypass on special forms), 4 (Custom/zero starting price, §2.9), 5 (nonzero-sale rule, §2.10) 7.1 (approval state, §2.11), 7.2 (approval action, §2.12) 7.3 (transform-only origin, §2.13) and 8 (transform only when approved, §2.14) are implemented; Slice 6 closed without code; Slice 9 (shared Logger) was dismissed by the requester (2026-12-05).
 
-Agent rules and task routing: see `AGENTS.md`. This file is the detailed reference; read only the section you need.
+Agent rules and task routing: see `AGENTS.md`. Test cases and results: see `TESTS.md`. This file is the detailed reference; read only the section you need.
 
 | Section | Content |
 |---|---|
@@ -25,6 +25,7 @@ Agent rules and task routing: see `AGENTS.md`. This file is the detailed referen
 .
 ├── AGENTS.md                         # Agent rules, routing map, gotchas (always loaded)
 ├── README.md                         # This reference
+├── TESTS.md                          # Test log: cases (Ok/Dismiss/Pending), final risks and findings per plan and slice
 ├── Margin_System_Diagnostic_Report.md# 2026-11-24 diagnosis: legacy CS overwrote rate on line commit
 ├── planes/                           # Implementation plans
 │   ├── Soporte_Intercompania/        # historical: 2026-11-24 intercompany refactor plan, plan v2, prompt v1
@@ -213,7 +214,7 @@ One approval path for special Estimates (384) and Sales Orders (386): the `Aprob
 
 Authorization (`SE_Approval_Gateway.evaluateCurrentUser`, pure rule `canApprove`): only a user id listed in `custscript_sads_se_approvers` (RN-06 amended by the requester, 2026-12-04: no Administrator exception). Roles are never read; the Suitelet and the User Event run as Administrator, so the session role would not be reliable anyway. Self-approval allowed. Parameter (Suitelet, Company setting, TEXT, default `["1828"]`): strict JSON array of digit strings (`parseApproverIds`); malformed JSON, non-array, number, blank or non-numeric entry → the whole list is invalid and authorizes nobody; empty → nobody can approve. Either case stops all approvals until the value is fixed in Setup > Company > General Preferences > Custom Preferences. The Suitelet reads it with `getParameter`; the User Event reads it from company preferences (`N/config` `COMPANY_PREFERENCES`); if that read fails, the button is shown to nobody (the Suitelet URL still works for listed users).
 
-Audit: `log.audit` on every Suitelet request (`[CM_DEBUG] SL_Special_Estimates_Approval - GET/POST`, user, reason, record, result) and on approval (`... - APROBADA`). Shared Logger is Slice 9. Extension point: a future authenticator (TOTP) code goes on the confirmation page and is checked on POST.
+Audit: `log.audit` on every Suitelet request (`[CM_DEBUG] SL_Special_Estimates_Approval - GET/POST`, user, reason, record, result) and on approval (`... - APROBADA`). The shared Logger (Slice 9) was dismissed; native `N/log` stays. Extension point: a future authenticator (TOTP) code goes on the confirmation page and is checked on POST.
 
 Verified by the requester (2026-12-04): the native Sales Order Approve button is `<input id="approve" name="approve">`; `orderstatus` reads `A` in VIEW and EDIT through `N/currentRecord` in the browser console (client side; the server `beforeLoad` read keeps the `statusref` fallback); `form.addButton` renders `functionName` as `onclick="require([], function(){ <functionName>(); })"`, so the button handler is a function expression `(function(){window.location.href='<url>'})` (`buildRedirectHandler`). The Suitelet and the approver parameter `N/config` read are confirmed indirectly by the button showing for a listed user. Unverified until the account test: `N/config` reading of a script parameter; whether the Suitelet save to `B` fires EDIT or APPROVE (either way the guard ignores the SUITELET context); the Suitelet re-runs the native approval rules (credit hold, etc.) on save.
 
@@ -354,7 +355,7 @@ Path: `src/FileCabinet/SuiteScripts/Facturama_Integration/lib/sads_fama_logger.j
 
 `forModule` returns `debug`, `error`, and `success` methods that write to `customrecord_sads_fama_logger`. The module label must match both `customlist_sads_fama_module_type` and the closed `MODULE_LABELS` allowlist; an unknown label silently falls back to `Custom Module`. Messages longer than 3,900 characters overflow to a File Cabinet file in folder `-15`, attached to the custom log record. Logger failures fall back to native `N/log`.
 
-`Facturama_Integration` is outside the current `sistema_margenes/*` File Cabinet deploy path. Add/verify an explicit deploy path for this module before relying on it in account deployments. The `Módulo de Cotizaciones Especiales` category is planned but is not yet present in the local list or Logger allowlist.
+`Facturama_Integration` is outside the current `sistema_margenes/*` File Cabinet deploy path. Add/verify an explicit deploy path for this module before relying on it in account deployments. The `Módulo de Cotizaciones Especiales` category is not present in the local list or Logger allowlist; Special Quotations Slice 9 (Logger integration) was dismissed by the requester (2026-12-05).
 
 ### 4.7 Special Quotations line pricing (Slice 4) — `Sistema_cotizaciones_especiales/`
 | File | Type | Role |
@@ -401,7 +402,7 @@ Imports `N/runtime`, `N/search`, `N/ui/message`, `N/ui/dialog`. Entry points `va
 | `customlist_freigth_level_service` | `1` HOY, `2` SIN ENVIO, `3` 3 DIAS | |
 | `customrecord_sads_fama_logger` | `custrecord_sads_fama_log_title` (TEXT), `custrecord_sads_fama_log_message` (CLOBTEXT), `custrecord_sads_fama_log_message_2` and `custrecord_sads_fama_log_message_3` (TEXTAREA), `custrecord_sads_fama_log_type` (SELECT), `custrecord_sads_fama_log_module` (SELECT), `custrecord_sads_fama_log_rec_type` (SELECT) | Shared SADS Logger record; SELECT fields source the lists below |
 | `customlist_sads_fama_log_type` | `Debug`, `Error`, `Exito` | Logger classification |
-| `customlist_sads_fama_module_type` | `Módulo de Cancelación`, `Módulo de Factura Global`, `Módulo de Complemento de Pago`, `Módulo de Complemento Carta Porte`, `Módulo del PlugIn Connector`, `Custom Module` | Must stay aligned with the Logger `MODULE_LABELS` allowlist; special-quotations category is not yet added |
+| `customlist_sads_fama_module_type` | `Módulo de Cancelación`, `Módulo de Factura Global`, `Módulo de Complemento de Pago`, `Módulo de Complemento Carta Porte`, `Módulo del PlugIn Connector`, `Custom Module` | Must stay aligned with the Logger `MODULE_LABELS` allowlist; no special-quotations category (Slice 9 dismissed) |
 | `customlist_sads_se_approval_status` | `Pendiente` (`val_sads_se_pending`), `Aprobada` (`val_sads_se_approved`) | Special Estimate approval state (§2.11); values matched by name in UE |
 | `customlist_sads_fama_record_type` | `Factura`, `Venta al Contado`, `Nota de Crédito`, `Pago de Cliente`, `Comprobante de Traslado`, `Remolque Carta Porte`, `Configuración PAC`, `Reembolso de Venta de Contado`, `Otro Registro Custom` | Logger record-type labels |
 
