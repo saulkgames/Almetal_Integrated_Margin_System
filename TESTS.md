@@ -23,14 +23,16 @@ Sources: requester test reports in the work sessions, README §2 and §8.2, plan
 7. Keep README §2 test summaries and this file consistent; if they conflict, ask the requester and fix the wrong one. Do not copy confidential data (RFC, bank data, balances, payroll, customer/vendor data) or real record ids beyond what a test needs.
 8. This file is part of the slice commit (AGENTS §1). New plans get their own top-level section in the order of the table below.
 
-| § | Plan | Location | State |
-|---|---|---|---|
-| 1 | Margin and surcharge system (baseline) | Commits 2026-06 to 2026-11 | In production |
-| 2 | Intercompany (subsidiary customer) support | `planes/Soporte_Intercompania/` | Implemented |
-| 3 | SDF validation fixes | Commits `8e3fefb`, `c1638d7` | Implemented |
-| 4 | Rate/amount line consistency (3 slices) | `planes/Consistencia_rate_amount/` | Implemented |
-| 5 | Special Quotations System (9 slices) | `planes/Cotizaciones_especiales/` | Slices 1–8 implemented; 9 dismissed |
-| 6 | Single-transformation rule | `planes/Single_Transformation/` | Draft; not started |
+States mirror README §9 (single status source); update both in the same commit.
+
+| § | Plan | Layer | Location | State |
+|---|---|---|---|---|
+| 1 | Margin and surcharge system (baseline) | Margin System | Commits 2026-06 to 2026-11 | Closed (in production) |
+| 2 | Intercompany (subsidiary customer) support | Margin System | `planes/Soporte_Intercompania/` | Closed |
+| 3 | SDF validation fixes | Infrastructure | Commits `8e3fefb`, `c1638d7` | Closed |
+| 4 | Rate/amount line consistency (3 slices) | Margin System | `planes/Consistencia_rate_amount/` | Closed |
+| 5 | Special Quotations System (9 slices) | Special Quotations | `planes/Cotizaciones_especiales/` | Closed: slices 1–8 delivered; Slice 9 Dismissed |
+| 6 | Single-transformation rule | Cross-cutting | `planes/Single_Transformation/` | Draft |
 
 ---
 

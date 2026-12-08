@@ -8,8 +8,8 @@ Customize Almetal's standard NetSuite sales transactions so that every sale is p
 ## Description
 NetSuite SuiteCloud Development Framework (SDF) project (`ACCOUNTCUSTOMIZATION`) that extends the sales cycle Estimate → Sales Order → Invoice / Cash Sale. It started as a margin-discount control on sales forms and now groups four capability layers:
 
-1. **Cross-cutting rules**: apply to every form of the covered transactions (nonzero sale, rate × quantity = amount, Invoice line lock, single transformation).
-2. **Margin System**: discount hierarchy, cutting surcharge and intercompany pricing on normal forms.
+1. **Cross-cutting rules**: apply to every form of the covered transactions (nonzero sale, Invoice line lock, single transformation).
+2. **Margin System**: discount hierarchy, cutting surcharge, intercompany pricing and rate × quantity = amount consistency on normal forms.
 3. **Special Quotations**: special forms with free pricing, approval and controlled transformation.
 4. **Automations and hybrid flows**: future capabilities built on layers 1–3 (server-side User Event automations; a hybrid of the Margin System and Special Quotations on its own new forms).
 
@@ -25,12 +25,13 @@ NetSuite SuiteCloud Development Framework (SDF) project (`ACCOUNTCUSTOMIZATION`)
 
 Admission rule: the scope must let any agent decide whether a future requirement belongs to this project and in which layer it goes. A requirement belongs here when it changes how a covered sales transaction is priced, validated, approved, transformed or automated. Before slicing, classify it into one layer: cross-cutting (all forms), form-specific (named form set), automation (server-triggered User Event logic), or hybrid (reuses two layers on its own forms). Requirements outside the covered transactions start a separate project.
 
-In progress: the Special Quotations System (special Estimate, Sales Order and Invoice forms with approval flow), delivered in 9 slices under `planes/Cotizaciones_especiales/`. Slices 2 (Invoice item-line lock), 3 (margin bypass on special forms), 4 (Custom/zero starting price, §2.9), 5 (nonzero-sale rule, §2.10) 7.1 (approval state, §2.11), 7.2 (approval action, §2.12) 7.3 (transform-only origin, §2.13) and 8 (transform only when approved, §2.14) are implemented; Slice 6 closed without code; Slice 9 (shared Logger) was dismissed by the requester (2026-12-05).
+Status of every initiative: §9.
 
 Agent rules and task routing: see `AGENTS.md`. Test cases and results: see `TESTS.md`. This file is the detailed reference; read only the section you need.
 
 | Section | Content |
 |---|---|
+| §0 | Capability map and form sets |
 | §1 | Repository layout |
 | §2 | Business rules |
 | §3 | Formulas |
@@ -39,6 +40,40 @@ Agent rules and task routing: see `AGENTS.md`. Test cases and results: see `TEST
 | §6 | Master data and role prerequisites |
 | §7 | Deployment |
 | §8 | Known issues and history |
+| §9 | Initiatives (single status source) |
+| §10 | Glossary |
+
+---
+
+## 0. Capability map
+Where each rule lives, by layer. Status of each initiative: §9. Terms: §10.
+
+| Layer | Capability | README § | Main code | Form set |
+|---|---|---|---|---|
+| Cross-cutting | Invoice item-line lock (UI only) | §2.7 | UE `lockInvoiceItemColumns`, `assertInvoiceLinesUnchanged`; CS `validateInsert`/`validateDelete`, `installCopyPreviousBlock` | Every Invoice form, Sales Order source |
+| Cross-cutting | Nonzero sale | §2.10 | `CM_Nonzero_Sale_Rules.js`; UE `assertNonzeroSale`; CS `saveRecord` | All |
+| Cross-cutting | Single transformation (planned) | — | — | All (draft plan) |
+| Margin System | Discount hierarchy, freight-term penalty | §2.1, §2.2 | `CM_Margin_System_Core.js`; CS `evaluateLineRules`, `validateLine`; UE `beforeSubmit` (inline) | Normal |
+| Margin System | Cutting surcharge | §2.3 | `CM_Surcharge_System_Core.js`; CS `computeCutSurcharge` | Normal |
+| Margin System | Intercompany pricing | §2.4 | `core.isSubsidiaryCustomer`; CS `postSourcing` | Normal |
+| Margin System | Estimate conversion buttons | §2.5 | UE `hideEstimateOnlyButtons` | Normal |
+| Margin System | Line-amount consistency | §2.6 | `core.isLineAmountConsistent`; CS `validateLine`; UE `beforeSubmit` | Normal (skipped on special forms, §2.8) |
+| Special Quotations | Margin bypass, subsidiary block | §2.8 | `core.isSpecialQuotationForm`; UE `resolveSpecialForm`; CS `isSpecialForm` | Special |
+| Special Quotations | Custom/zero line start | §2.9 | `Sistema_cotizaciones_especiales/entrypoints/CS_Special_Estimates_Line_Pricing.js` | Special Estimate, Sales Order |
+| Special Quotations | Approval state and action | §2.11, §2.12 | `domain/SE_Approval_Rules.js`, `entrypoints/SL_Special_Estimates_Approval.js`, `infrastructure/SE_Approval_Gateway.js` | Special Estimate, Sales Order |
+| Special Quotations | Transform-only origin; transform only when approved | §2.13, §2.14 | `domain/SE_Origin_Rules.js`; UE `assertSpecialOrigin` | Special Sales Order, Invoice |
+| Automation | Pending User Event automations | — | — | To be defined per requirement |
+| Hybrid | Margin System + Special Quotations | — | — | Hybrid (new forms) |
+
+Form sets:
+
+| Form set | Estimate | Sales Order | Invoice | Cash Sale |
+|---|---|---|---|---|
+| Normal | Any form not listed below | Any form not listed below | Any form not listed below | All forms |
+| Special | `384` | `386` | `385` | None |
+| Hybrid | New form, ID pending | New form, ID pending | New form, ID pending | Not defined |
+
+Special form IDs are hard-coded in `core.isSpecialQuotationForm` and were supplied by the requester (§5.8). A form not in that function is treated as normal: a hybrid form gets the full Margin System until its plan decides otherwise.
 
 ---
 
@@ -544,3 +579,34 @@ suitecloud file:upload --paths "/SuiteScripts/sistema_margenes/CS_Margin_System.
 | 2026-12-04 | Special Quotations slice 7.2 (slice 7/9): approval Suitelet `customscript_sl_se_approval` (confirmation page, server re-check, Estimate → `Aprobada`, Sales Order → `orderstatus` `B`), `Aprobar` button for authorized users, native Sales Order approval removed and blocked on special forms (`ERR_OV_ESPECIAL_APROBACION_NATIVA`); approvers: only users in the strict JSON parameter `custscript_sads_se_approvers` (Administrator criterion removed by the requester); deployed and account-tested (8/8 cases) — §2.12 |
 | 2026-12-04 | Special Quotations slice 7.3 (slice 7/9): special Sales Order 386 only from a special Estimate 384 and special Invoice 385 only from a special Sales Order 386 (UE `assertSpecialOrigin` in `beforeLoad` and `beforeSubmit` CREATE, UI only; direct creation and Make Copy rejected; `ERR_ESPECIAL_ORIGEN_INVALIDO`, `ERR_ESPECIAL_ORIGEN_NO_VERIFICADO`); deployed and account-tested (7/7 cases) — §2.13 |
 | 2026-12-05 | Special Quotations slice 8 (slice 8/9): a pending special Estimate/Sales Order cannot transform to its special target (`ERR_ESPECIAL_ORIGEN_PENDIENTE`, source approval in `assertSpecialOrigin`); `createsalesord` removed in VIEW while the special Estimate is pending; delete/void/cancel not restricted (RN-09 amended by the requester); UI only, special targets only; deployed and account-tested (7/7 cases) — §2.14 |
+
+---
+
+## 9. Initiatives
+Single source of status. Other files point here. Status values and folder rules: §1.1.
+
+| # | Initiative | Layer | Plan folder | TESTS § | Status |
+|---|---|---|---|---|---|
+| 1 | Margin and surcharge system (baseline) | Margin System | — (commits 2026-06 to 2026-11) | §1 | Closed (in production) |
+| 2 | Intercompany (subsidiary customer) support | Margin System | `planes/Soporte_Intercompania/` | §2 | Closed |
+| 3 | SDF validation fixes | Infrastructure | — (commits `8e3fefb`, `c1638d7`) | §3 | Closed |
+| 4 | Rate/amount line consistency (3 slices) | Margin System | `planes/Consistencia_rate_amount/` | §4 | Closed |
+| 5 | Special Quotations System (9 slices) | Special Quotations (slices 2 and 5 cross-cutting) | `planes/Cotizaciones_especiales/` | §5 | Closed: slices 1–8 delivered; Slice 9 (shared Logger) Dismissed 2026-12-05 |
+| 6 | Single-transformation rule | Cross-cutting | `planes/Single_Transformation/` | §6 | Draft (requester review pending) |
+| 7 | User Event automations | Automation | Not created | — | Backlog |
+| 8 | Hybrid Margin System + Special Quotations | Hybrid | Not created | — | Backlog |
+
+---
+
+## 10. Glossary
+| Term | Meaning |
+|---|---|
+| Normal form | Any sales form outside the Special and Hybrid sets (§0); the Margin System applies |
+| Special form | Estimate `384`, Sales Order `386`, Invoice `385`; the Margin System is bypassed (§2.8) |
+| Hybrid form | Future form set combining Margin System and Special Quotations rules; IDs pending |
+| Source / child transaction | The record a transform starts from (`createdfrom`) and the record it creates |
+| Cross-cutting rule | Rule that applies to every form of the covered transactions; runs before any form-specific guard |
+| UI only | Enforced only in the `USER_INTERFACE` execution context; CSV, web services and scripts are not covered |
+| Fail open / fail closed | On a read error the rule lets the action through (open) or blocks it (closed) |
+| Slice | Smallest deliverable with its own acceptance criterion, tested and committed alone (AGENTS §1) |
+| Initiative | One requirement and its plan folder, tracked in §9 |
