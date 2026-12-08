@@ -1,4 +1,4 @@
-# TESTS.md — Almetal Integrated Margin System test log
+# TESTS.md — Almetal Sales Transaction Customization test log (formerly Almetal Integrated Margin System)
 
 ## Purpose
 Single record of the tests for the whole project (`src/` SDF project, account `Almetal-PR-Saul`): every case proposed for each plan and slice, the cases executed and approved, and the cases dismissed by requirement changes, with the reason. Each implemented slice also records its final risks and its findings (facts learned during implementation or testing).

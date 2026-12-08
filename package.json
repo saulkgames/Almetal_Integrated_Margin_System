@@ -1,7 +1,7 @@
 {
   "name": "almetal-margin-system-tests",
   "version": "1.0.0",
-  "description": "Unit tests for the Almetal Integrated Margin System custom modules",
+  "description": "Unit tests for the Almetal Sales Transaction Customization custom modules (formerly Almetal Integrated Margin System)",
   "scripts": {
     "test": "jest"
   },

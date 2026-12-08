@@ -1,6 +1,29 @@
-# Almetal Integrated Margin System
+# Almetal Sales Transaction Customization
 
-NetSuite SuiteCloud Development Framework (SDF) project that controls margin discounts, cutting surcharges and intercompany pricing on sales transactions (`estimate`, `salesorder`, `invoice`, `cashsale`), and locks the item lines of Invoices created from a Sales Order (UI only, §2.7).
+Formerly: Almetal Integrated Margin System (renamed 2026-12-07). Only the documented project identity changed. The repository folder, the SDF `<projectname>` in `src/manifest.xml`, the File Cabinet folder `sistema_margenes/` and every script, deployment and field ID keep the historical name; renaming them breaks script records and agent memory.
+
+## Objective
+Customize Almetal's standard NetSuite sales transactions so that every sale is priced, validated, approved and transformed under the company's commercial rules, on every form and through every supported creation channel, with server-side enforcement behind every client-side rule.
+
+## Description
+NetSuite SuiteCloud Development Framework (SDF) project (`ACCOUNTCUSTOMIZATION`) that extends the sales cycle Estimate → Sales Order → Invoice / Cash Sale. It started as a margin-discount control on sales forms and now groups four capability layers:
+
+1. **Cross-cutting rules**: apply to every form of the covered transactions (nonzero sale, rate × quantity = amount, Invoice line lock, single transformation).
+2. **Margin System**: discount hierarchy, cutting surcharge and intercompany pricing on normal forms.
+3. **Special Quotations**: special forms with free pricing, approval and controlled transformation.
+4. **Automations and hybrid flows**: future capabilities built on layers 1–3 (server-side User Event automations; a hybrid of the Margin System and Special Quotations on its own new forms).
+
+## Scope
+| Dimension | In scope | Out of scope |
+|---|---|---|
+| Transactions | `estimate`, `salesorder`, `invoice`, `cashsale` | Item Fulfillment (only as an unrestricted child), purchasing, inventory, accounting |
+| Forms | Normal forms; special forms; future form sets listed explicitly by ID | Forms not listed |
+| Channels | UI (client + server); server guards also cover SuiteScript and web services only when the rule says so | CSV import unless a rule states otherwise |
+| Data | New and edited records | Cleanup or migration of existing transactions |
+| Fiscal | — | CFDI, Carta Porte, SAT logic; Facturama integration (separate project; only its Logger file lives here) |
+| Third party | `drt_ci_costo_venta_cs.js`, `src/Objects/Terceros/` (read only) | Modifying them |
+
+Admission rule: the scope must let any agent decide whether a future requirement belongs to this project and in which layer it goes. A requirement belongs here when it changes how a covered sales transaction is priced, validated, approved, transformed or automated. Before slicing, classify it into one layer: cross-cutting (all forms), form-specific (named form set), automation (server-triggered User Event logic), or hybrid (reuses two layers on its own forms). Requirements outside the covered transactions start a separate project.
 
 In progress: the Special Quotations System (special Estimate, Sales Order and Invoice forms with approval flow), delivered in 9 slices under `planes/Cotizaciones_especiales/`. Slices 2 (Invoice item-line lock), 3 (margin bypass on special forms), 4 (Custom/zero starting price, §2.9), 5 (nonzero-sale rule, §2.10) 7.1 (approval state, §2.11), 7.2 (approval action, §2.12) 7.3 (transform-only origin, §2.13) and 8 (transform only when approved, §2.14) are implemented; Slice 6 closed without code; Slice 9 (shared Logger) was dismissed by the requester (2026-12-05).
 
