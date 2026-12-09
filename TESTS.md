@@ -35,7 +35,7 @@ States mirror README §9 (single status source); update both in the same commit.
 | 4 | Rate/amount line consistency (3 slices) | Margin System | `planes/Consistencia_rate_amount/` | Closed |
 | 5 | Special Quotations System (9 slices) | Special Quotations | `planes/Cotizaciones_especiales/` | Closed: slices 1–8 delivered; Slice 9 Dismissed |
 | 6 | Single-transformation rule | Cross-cutting | `planes/Single_Transformation/` | Draft |
-| 7 | Form rule exemptions (`FRE-01`, 3 slices) | Cross-cutting | `planes/Form_Rule_Exemptions/` | In progress: slice 1/3 delivered (commit `5734658`); slice 2/3 tested and approved |
+| 7 | Form rule exemptions (`FRE-01`, 3 slices) | Cross-cutting | `planes/Form_Rule_Exemptions/` | In progress: slice 1/3 delivered (commit `5734658`); slice 2/3 delivered (commit `4c1beb6`); slice 3/3 in review |
 
 ---
 
@@ -517,7 +517,7 @@ Final risks:
 Findings:
 - Parsing is strict and fails closed: one invalid entry voids the whole list.
 
-### Slice 2/3 — Client, `CS_Margin_System.js` `saveRecord` and `validateLine` (tested 2026-12-08)
+### Slice 2/3 — Client, `CS_Margin_System.js` `saveRecord` and `validateLine` (commit `4c1beb6`)
 Reference: FRE-01. Parameter `custscript_alm_cs_exempt_forms` (company preference). Until slice 3/3 the server still blocks the save on listed forms (`ERR_VENTA_MONTO_CERO`, `ERR_INCONSISTENCIA_TARIFA_SUBTOTAL`); that is expected.
 
 | # | Case | Expected result | Status | Notes |
@@ -543,3 +543,17 @@ Final risks:
 Findings:
 - The Carta Porte form has no discounts, so the hierarchy case was not executable there.
 - A malformed parameter fails closed in the account (case 7).
+
+### Slice 3/3 — Server, `UE_Margin_System_Keeper.js` `beforeSubmit`
+Reference: FRE-01. Parameter `custscript_alm_ue_exempt_forms` (company preference); keep it equal to `custscript_alm_cs_exempt_forms`. Execution log titles: `[CM_DEBUG] Formulario exento (FRE-01)`, `[CM_ERROR] custscript_alm_ue_exempt_forms inválido`.
+
+| # | Case | Expected result | Status | Notes |
+|---|---|---|---|---|
+| 1 | Both parameters `["<Carta Porte form ID>"]`; new Invoice (CREATE) on that form with a rate 0 line, save | Saved; log `[CM_DEBUG] Formulario exento (FRE-01)` | Pending | Confirms `customform` is readable on CREATE |
+| 2 | Same, EDIT an existing Carta Porte Invoice with a zero line, save | Saved | Pending | |
+| 3 | Listed form: line with amount ≠ rate × qty, save | Saved; no `ERR_INCONSISTENCIA_TARIFA_SUBTOTAL` | Pending | |
+| 4 | Unlisted normal form with a zero line | `ERR_VENTA_MONTO_CERO` as today | Pending | Rate 0 may not be enterable on normal forms (Slice 5.1 case 1) |
+| 5 | UE parameter `["abc"]`, CS parameter valid; Carta Porte Invoice with a zero line | No client alert; server `ERR_VENTA_MONTO_CERO`; log `[CM_ERROR] custscript_alm_ue_exempt_forms inválido` | Pending | Fails closed |
+| 6 | UE parameter empty, CS parameter listed | Server `ERR_VENTA_MONTO_CERO` | Pending | Mismatched parameters |
+| 7 | Listed Invoice created from a Sales Order: edit and remove a line, save | `ERR_FACTURA_LINEAS_BLOQUEADAS` (§2.7 still first) | Pending | |
+| 8 | Listed Invoice created from a Sales Order on a normal form with a zero line | Record the result: the source Sales Order form must also be listed for the Sales Order itself to save | Pending | Plan risk 5 |

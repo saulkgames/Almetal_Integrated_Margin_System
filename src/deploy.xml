@@ -1,9 +1,9 @@
 <deploy>
     <files>
-        <path>~/FileCabinet/SuiteScripts/sistema_margenes/*</path>
+        <path>~/FileCabinet/SuiteScripts/sistema_margenes/UE_Margin_System_Keeper.js</path>
         
     </files>
     <objects>
-        <path>~/Objects/Scripts/customscriptcs_margin_system.xml</path>
+        <path>~/Objects/Scripts/customscriptue_margin_system_keeper.xml</path>
     </objects>
 </deploy>

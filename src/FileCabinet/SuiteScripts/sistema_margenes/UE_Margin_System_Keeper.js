@@ -11,7 +11,7 @@
  * @RiotID - ares98
  */
 
-define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/url', 'N/ui/serverWidget', './CM_Margin_System_Core', './CM_Nonzero_Sale_Rules', './Sistema_cotizaciones_especiales/domain/SE_Approval_Rules', './Sistema_cotizaciones_especiales/infrastructure/SE_Approval_Gateway', './Sistema_cotizaciones_especiales/domain/SE_Origin_Rules'], (search, runtime, error, record, url, serverWidget, core, nonzeroRules, approvalRules, approvalGateway, originRules) => {
+define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/url', 'N/ui/serverWidget', './CM_Margin_System_Core', './CM_Nonzero_Sale_Rules', './Sistema_cotizaciones_especiales/domain/SE_Approval_Rules', './Sistema_cotizaciones_especiales/infrastructure/SE_Approval_Gateway', './Sistema_cotizaciones_especiales/domain/SE_Origin_Rules', './Form_Rule_Exemptions/domain/FRE_Form_Exemption_Rules'], (search, runtime, error, record, url, serverWidget, core, nonzeroRules, approvalRules, approvalGateway, originRules, exemptRules) => {
 
     /**
      * Item-sublist columns shown read-only on Sales-Order-created Invoices.
@@ -209,6 +209,42 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/url', 'N/ui/serverWid
             message: nonzeroRules.buildZeroSaleMessage({ lines: zeroLines, headerFields: zeroHeaderFields }),
             notifyOff: true
         });
+    };
+
+    /**
+     * Form rule exemptions (FRE-01, slice 3/3): true when `customform` of the record being saved is listed in the
+     * company parameter `custscript_alm_ue_exempt_forms` (JSON array of form IDs). Only `assertNonzeroSale` and the
+     * line-amount consistency check of `beforeSubmit` read it. Malformed list, unreadable parameter or empty form →
+     * false (fail closed: the rules apply).
+     */
+    const isRuleExemptForm = (newRecord) => {
+        let rawValue = '';
+        try {
+            rawValue = runtime.getCurrentScript().getParameter({ name: exemptRules.UE_PARAMETER });
+        } catch (e) {
+            log.error({ title: `[CM_ERROR] No se pudo leer ${exemptRules.UE_PARAMETER}; ningún formulario queda exento`, details: e.message });
+            return false;
+        }
+        const parsed = exemptRules.parseExemptFormIds(rawValue);
+        if (!parsed.ok) {
+            log.error({ title: `[CM_ERROR] ${exemptRules.UE_PARAMETER} inválido; ningún formulario queda exento`, details: parsed.error });
+            return false;
+        }
+        let formId = '';
+        try {
+            formId = newRecord.getValue({ fieldId: 'customform' });
+        } catch (e) {
+            log.error({ title: '[CM_ERROR] isRuleExemptForm - customform no legible; se aplican las reglas', details: e.message });
+            return false;
+        }
+        const exempt = exemptRules.isExemptForm(parsed.ids, formId);
+        if (exempt) {
+            log.debug({
+                title: '[CM_DEBUG] Formulario exento (FRE-01)',
+                details: `recordType=${newRecord.type} | id=${newRecord.id || ''} | customform=${formId} | se omiten venta en 0.00 y consistencia tarifa x cantidad`
+            });
+        }
+        return exempt;
     };
 
     const isEmptyValue = (value) => value === null || value === undefined || value === '' ||
@@ -900,9 +936,13 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/url', 'N/ui/serverWid
         // General Invoice line lock guard: outside the try below so its error is not re-wrapped as ERR_SISTEMA_MARGENES.
         assertInvoiceLinesUnchanged(context);
 
+        // Form rule exemptions (FRE-01): listed forms skip only the nonzero-sale rule and the line-amount
+        // consistency check. The Invoice line lock above and every other rule below keep running.
+        const isExemptForm = isRuleExemptForm(newRecord);
+
         // Horizontal nonzero-sale rule (Slice 5.1): every form, normal and special; before the special-form early
         // return and outside the margin try/catch so ERR_VENTA_MONTO_CERO is not re-wrapped.
-        assertNonzeroSale(context);
+        if (!isExemptForm) assertNonzeroSale(context);
 
         // Special Quotations forms (Slice 3): after the Invoice line lock guard, outside the margin try/catch so
         // the error names are preserved. No margin or line-consistency validation; subsidiary customers rejected.
@@ -956,11 +996,11 @@ define(['N/search', 'N/runtime', 'N/error', 'N/record', 'N/url', 'N/ui/serverWid
 
                 if (itemType === 'Group' || itemType === 'Kit' || itemType === 'EndGroup') continue;
 
-                // Consistency guard: applies to every priced line, subsidiary included.
+                // Consistency guard: applies to every priced line, subsidiary included; skipped on exempt forms (FRE-01).
                 const rate = parseFloat(newRecord.getSublistValue({ sublistId: 'item', fieldId: 'rate', line: i })) || 0;
                 const amount = parseFloat(newRecord.getSublistValue({ sublistId: 'item', fieldId: 'amount', line: i })) || 0;
                 const quantity = parseFloat(newRecord.getSublistValue({ sublistId: 'item', fieldId: 'quantity', line: i })) || 0;
-                if (!core.isLineAmountConsistent({ rate, amount, quantity })) {
+                if (!isExemptForm && !core.isLineAmountConsistent({ rate, amount, quantity })) {
                     throw error.create({
                         name: 'ERR_INCONSISTENCIA_TARIFA_SUBTOTAL',
                         message: `Línea ${i + 1}: el subtotal (${amount}) no corresponde a Tarifa (${rate}) × Cantidad (${quantity}).`

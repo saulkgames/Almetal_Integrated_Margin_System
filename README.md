@@ -666,7 +666,7 @@ Single source of status. Other files point here. Status values and folder rules:
 | 6 | Single-transformation rule | Cross-cutting | `planes/Single_Transformation/` | §6 | Draft (requester review pending) |
 | 7 | User Event automations | Automation | Not created | — | Backlog |
 | 8 | Hybrid Margin System + Special Quotations | Hybrid | Not created | — | Backlog |
-| 9 | Form rule exemptions (`FRE-01`, 3 slices) | Cross-cutting | `planes/Form_Rule_Exemptions/` | §7 | In progress: slice 1/3 delivered (commit `5734658`); slice 2/3 tested and approved |
+| 9 | Form rule exemptions (`FRE-01`, 3 slices) | Cross-cutting | `planes/Form_Rule_Exemptions/` | §7 | In progress: slice 1/3 delivered (commit `5734658`); slice 2/3 delivered (commit `4c1beb6`); slice 3/3 in review |
 
 ---
 
